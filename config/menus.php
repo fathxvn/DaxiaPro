@@ -1,6 +1,6 @@
 <?php
 
-function moduleEnabledFromJson($module_key)
+$moduleEnabledFromJson = static function ($module_key)
 {
     $modules_json_path = base_path('public/assets/json/modules.json');
     if (!file_exists($modules_json_path)) {
@@ -14,7 +14,7 @@ function moduleEnabledFromJson($module_key)
     }
 
     return $module['status'] == 'enabled' ? true : false;
-}
+};
 
 
 return [
@@ -109,31 +109,31 @@ return [
                             'route_name' => 'capital-instruments.stocks',
                             'link' => null,
                             'is_external' => false,
-                            'is_active' => moduleEnabledFromJson('stock_module')
+                            'is_active' => $moduleEnabledFromJson('stock_module')
                         ],
                         [
                             'name' => 'Bonds',
                             'route_name' => 'capital-instruments.bonds',
                             'link' => null,
                             'is_external' => false,
-                            'is_active' => moduleEnabledFromJson('bonds_module')
+                            'is_active' => $moduleEnabledFromJson('bonds_module')
                         ],
                         [
                             'name' => 'Mutual Funds',
                             'route_name' => 'capital-instruments.mutual-funds',
                             'link' => null,
                             'is_external' => false,
-                            'is_active' => moduleEnabledFromJson('mutual_fund_module')
+                            'is_active' => $moduleEnabledFromJson('mutual_fund_module')
                         ],
                         [
                             'name' => 'ETFs',
                             'route_name' => 'capital-instruments.etfs',
                             'link' => null,
                             'is_external' => false,
-                            'is_active' => moduleEnabledFromJson('etf_module')
+                            'is_active' => $moduleEnabledFromJson('etf_module')
                         ]
                     ],
-                    'is_active' => moduleEnabledFromJson('stock') || moduleEnabledFromJson('bonds_module') || moduleEnabledFromJson('mutual_fund_module') || moduleEnabledFromJson('etf_module')
+                    'is_active' => $moduleEnabledFromJson('stock') || $moduleEnabledFromJson('bonds_module') || $moduleEnabledFromJson('mutual_fund_module') || $moduleEnabledFromJson('etf_module')
                 ],
                 [
                     'name' => 'Managed Portfolios',
@@ -143,10 +143,10 @@ return [
                             'route_name' => 'investment-plans',
                             'link' => null,
                             'is_external' => false,
-                            'is_active' => moduleEnabledFromJson('investment_module')
+                            'is_active' => $moduleEnabledFromJson('investment_module')
                         ]
                     ],
-                    'is_active' => moduleEnabledFromJson('investment_module')
+                    'is_active' => $moduleEnabledFromJson('investment_module')
                 ]
             ],
             'is_external' => false,
@@ -163,21 +163,21 @@ return [
                     'route_name' => 'trading.futures',
                     'link' => null,
                     'is_external' => false,
-                    'is_active' => moduleEnabledFromJson('futures_module')
+                    'is_active' => $moduleEnabledFromJson('futures_module')
                 ],
                 [
                     'name' => 'Margin Trading',
                     'route_name' => 'trading.margin',
                     'link' => null,
                     'is_external' => false,
-                    'is_active' => moduleEnabledFromJson('margin_module')
+                    'is_active' => $moduleEnabledFromJson('margin_module')
                 ],
                 [
                     'name' => 'Forex Trading',
                     'route_name' => 'trading.forex',
                     'link' => null,
                     'is_external' => false,
-                    'is_active' => moduleEnabledFromJson('forex_module')
+                    'is_active' => $moduleEnabledFromJson('forex_module')
                 ],
                 // [
                 //     'name' => 'Commodity Trading',
@@ -188,7 +188,7 @@ return [
                 // ],
             ],
             'is_external' => false,
-            'is_active' => moduleEnabledFromJson('futures_module') || moduleEnabledFromJson('margin_module') || moduleEnabledFromJson('forex_module')
+            'is_active' => $moduleEnabledFromJson('futures_module') || $moduleEnabledFromJson('margin_module') || $moduleEnabledFromJson('forex_module')
         ],
         [
             'name' => 'Company',
@@ -232,27 +232,27 @@ return [
                 ['name' => 'Real Estate', 'route_name' => 'sectors.real-estate', 'is_active' => true],
                 // ['name' => 'Commodities', 'route_name' => 'sectors.commodities', 'is_active' => true],
             ],
-            'is_active' => moduleEnabledFromJson('investment_module')
+            'is_active' => $moduleEnabledFromJson('investment_module')
         ],
         [
             'name' => 'Instruments',
             'items' => [
-                ['name' => 'Stocks', 'route_name' => 'capital-instruments.stocks', 'is_active' => moduleEnabledFromJson('stock_module')],
-                ['name' => 'Bonds', 'route_name' => 'capital-instruments.bonds', 'is_active' => moduleEnabledFromJson('bonds_module')],
-                ['name' => 'Mutual Funds', 'route_name' => 'capital-instruments.mutual-funds', 'is_active' => moduleEnabledFromJson('mutual_fund_module')],
-                ['name' => 'ETFs', 'route_name' => 'capital-instruments.etfs', 'is_active' => moduleEnabledFromJson('etf_module')],
+                ['name' => 'Stocks', 'route_name' => 'capital-instruments.stocks', 'is_active' => $moduleEnabledFromJson('stock_module')],
+                ['name' => 'Bonds', 'route_name' => 'capital-instruments.bonds', 'is_active' => $moduleEnabledFromJson('bonds_module')],
+                ['name' => 'Mutual Funds', 'route_name' => 'capital-instruments.mutual-funds', 'is_active' => $moduleEnabledFromJson('mutual_fund_module')],
+                ['name' => 'ETFs', 'route_name' => 'capital-instruments.etfs', 'is_active' => $moduleEnabledFromJson('etf_module')],
             ],
-            'is_active' => moduleEnabledFromJson('stock_module') || moduleEnabledFromJson('bonds_module') || moduleEnabledFromJson('mutual_fund_module') || moduleEnabledFromJson('etf_module')
+            'is_active' => $moduleEnabledFromJson('stock_module') || $moduleEnabledFromJson('bonds_module') || $moduleEnabledFromJson('mutual_fund_module') || $moduleEnabledFromJson('etf_module')
         ],
         [
             'name' => 'Trading',
             'items' => [
-                ['name' => 'Investment Plans', 'route_name' => 'investment-plans', 'is_active' => moduleEnabledFromJson('investment_module')],
-                ['name' => 'Futures Trading', 'route_name' => 'trading.futures', 'is_active' => moduleEnabledFromJson('futures_module')],
-                ['name' => 'Margin Trading', 'route_name' => 'trading.margin', 'is_active' => moduleEnabledFromJson('margin_module')],
-                ['name' => 'Forex Trading', 'route_name' => 'trading.forex', 'is_active' => moduleEnabledFromJson('forex_module')],
+                ['name' => 'Investment Plans', 'route_name' => 'investment-plans', 'is_active' => $moduleEnabledFromJson('investment_module')],
+                ['name' => 'Futures Trading', 'route_name' => 'trading.futures', 'is_active' => $moduleEnabledFromJson('futures_module')],
+                ['name' => 'Margin Trading', 'route_name' => 'trading.margin', 'is_active' => $moduleEnabledFromJson('margin_module')],
+                ['name' => 'Forex Trading', 'route_name' => 'trading.forex', 'is_active' => $moduleEnabledFromJson('forex_module')],
             ],
-            'is_active' => moduleEnabledFromJson('investment_module') || moduleEnabledFromJson('futures_module') || moduleEnabledFromJson('margin_module') || moduleEnabledFromJson('forex_module')
+            'is_active' => $moduleEnabledFromJson('investment_module') || $moduleEnabledFromJson('futures_module') || $moduleEnabledFromJson('margin_module') || $moduleEnabledFromJson('forex_module')
         ],
         [
             'name' => 'Governance',

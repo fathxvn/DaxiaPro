@@ -1,0 +1,92 @@
+name: daxiapro-dev
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    working_dir: /app
+    user: "${DXP_UID:-1000}:${DXP_GID:-1000}"
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "false"
+      APP_URL: http://127.0.0.1:8083
+      APP_CONFIG_CACHE: /tmp/daxiapro-config.php
+      APP_ROUTES_CACHE: /tmp/daxiapro-routes.php
+      DXP_OFFLINE_DEVELOPMENT: "true"
+      DXP_POINTS_DEMO: "${DXP_POINTS_DEMO:-false}"
+      LOG_CHANNEL: stderr
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_DATABASE: daxiapro_dev
+      DB_USERNAME: daxiapro
+      DB_URL: ""
+      DB_SOCKET: ""
+      MAIL_MAILER: array
+      QUEUE_CONNECTION: "null"
+      CACHE_STORE: file
+      DXP_FILE_CACHE_PATH: /tmp/daxiapro-file-cache
+      SESSION_DRIVER: database
+      SESSION_SECURE_COOKIE: "false"
+      FILESYSTEM_DISK: local
+      BROADCAST_CONNECTION: "null"
+      DEBUGBAR_ENABLED: "false"
+      BINSO_API_URL: http://127.0.0.1:9
+      USE_VITE: "true"
+    volumes:
+      - .:/app:ro
+      - ./storage:/app/storage
+      - ./bootstrap/cache:/app/bootstrap/cache
+    command: ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000", "--no-reload"]
+    networks:
+      - development
+
+  http:
+    image: nginx:1.28-alpine
+    depends_on:
+      - app
+    volumes:
+      - ./docker/local/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:8083:8000"
+    networks:
+      - ingress
+      - development
+
+  composer-dependencies:
+    profiles: [dependencies]
+    image: daxiapro-dev-app
+    pull_policy: never
+    user: "${DXP_UID:-1000}:${DXP_GID:-1000}"
+    working_dir: /app
+    environment:
+      COMPOSER_HOME: /tmp/composer
+    volumes:
+      - ./composer.json:/app/composer.json:ro
+      - ./composer.lock:/app/composer.lock:ro
+      - ./vendor:/app/vendor
+    command: ["composer", "install", "--no-interaction", "--prefer-dist", "--no-plugins", "--no-scripts"]
+    networks:
+      - dependency-download
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: daxiapro_dev
+      MYSQL_USER: daxiapro
+      MYSQL_PASSWORD: local-dev-only
+      MYSQL_ROOT_PASSWORD: local-root-only
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - development
+
+networks:
+  development:
+    internal: true
+  ingress:
+  dependency-download:
+
+volumes:
+  mysql-data:

@@ -1,18 +1,5 @@
 <?php
 
-use Illuminate\Contracts\Encryption\DecryptException;
-use Illuminate\Support\Facades\Crypt;
-
-function serviceSafeDcrypt($value)
-{
-    try {
-        return Crypt::decryptString($value);
-    } catch (DecryptException $e) {
-        return null;
-    }
-}
-
-
 return [
 
     /*

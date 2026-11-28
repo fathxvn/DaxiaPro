@@ -165,10 +165,7 @@ class DepositController extends Controller
         $template = config('site.template');
         $page_title = __('View Deposit');
         $transaction_reference = $request->route('transaction_reference');
-        $deposit = Deposit::where('transaction_reference', $transaction_reference)->first();
-        if (!$deposit) {
-            return redirect()->route('user.deposits.index')->with('error', __('Deposit not found'));
-        }
+        $deposit = $request->user()->deposits()->where('transaction_reference', $transaction_reference)->firstOrFail();
         return view("templates.$template.blades.user.deposits.view", compact(
             'page_title',
             'deposit'

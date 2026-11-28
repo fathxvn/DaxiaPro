@@ -4,12 +4,14 @@ namespace App\Providers;
 
 use App\Models\MenuItem;
 use App\Models\Setting;
+use App\Support\OfflineDevelopment;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Mail\Events\MessageSending;
 
 class AppServiceProvider extends ServiceProvider
@@ -31,6 +33,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        if (OfflineDevelopment::active()) {
+            Http::preventStrayRequests();
+        }
 
         //Support for  older MySQL / MariaDB
         Schema::defaultStringLength(191);

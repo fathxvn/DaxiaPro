@@ -1,0 +1,248 @@
+<?php
+
+namespace Tests\Smoke;
+
+use App\Models\Admin;
+use App\Models\User;
+use App\Services\PointsDemoLedger;
+use App\Support\PointsDemo;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
+use RuntimeException;
+
+class PointsDemoTest extends LocalMysqlTestCase
+{
+    private const PASSWORD = 'dxp-fixture-only-passphrase';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['dxp.demo_enabled' => true]);
+        Mail::fake();
+    }
+
+    public function test_demo_requires_opt_in_and_the_isolated_environment(): void
+    {
+        config(['dxp.demo_enabled' => false]);
+        $this->get(route('dxp.user.index'))->assertNotFound();
+        $this->get(route('dxp.operator.index'))->assertNotFound();
+        $this->postJson(route('dxp.operator.adjust'))->assertNotFound();
+
+        config(['dxp.demo_enabled' => true, 'database.connections.mysql.host' => 'outside.example.test']);
+        $this->get(route('dxp.user.index'))->assertNotFound();
+
+        config(['database.connections.mysql.host' => 'mysql']);
+        $this->app->instance('env', 'production');
+        $this->get(route('dxp.user.index'))->assertNotFound();
+        $this->app->instance('env', 'testing');
+
+        $this->get(route('dxp.user.index'))->assertRedirect(route('user.login'));
+        $this->get(route('dxp.operator.index'))->assertRedirect(route('admin.login'));
+    }
+
+    public function test_member_sees_only_their_balance_and_history_after_login_and_otp(): void
+    {
+        [$member, $accountId] = $this->member();
+        [, $otherAccountId] = $this->member();
+        $operator = $this->admin();
+        DB::table('dxp_demo_accounts')->where('id', $otherAccountId)->update(['balance' => 99]);
+        DB::table('dxp_demo_entries')->insert([
+            'account_id' => $otherAccountId,
+            'operator_admin_id' => $operator->id,
+            'delta' => 99,
+            'balance_after' => 99,
+            'request_id' => (string) Str::uuid(),
+            'reason' => 'correction',
+            'created_at' => now('UTC'),
+        ]);
+
+        $this->postJson(route('user.login.validate'), ['username' => $member->username, 'password' => self::PASSWORD])
+            ->assertOk()->assertJsonPath('redirect', route('user.login.otp'));
+        $this->get(route('dxp.user.index'))->assertRedirect(route('user.login.otp'));
+        $this->postJson(route('user.login.otp.validate'), ['otp_code' => session('login_otp_code')])->assertOk();
+
+        $this->get(route('dxp.user.index', ['account_id' => $otherAccountId]))
+            ->assertOk()->assertSee('0 DXP')->assertSee('Belum ada perubahan poin.')
+            ->assertDontSee('99 DXP')->assertDontSee('Koreksi demonstrasi');
+
+        app(PointsDemoLedger::class)->adjust($operator->id, $accountId, (string) Str::uuid(), 15, 'scenario');
+        $this->get(route('dxp.user.index', ['account_id' => $otherAccountId]))
+            ->assertOk()->assertSee('15 DXP')->assertSee('Uji skenario')->assertDontSee('99 DXP');
+        $this->postJson(route('dxp.operator.adjust'), $this->adjustment($accountId))->assertUnauthorized();
+        $this->postJson(route('user.logout'))->assertOk();
+        $this->get(route('dxp.user.index'))->assertRedirect(route('user.login'));
+    }
+
+    public function test_operator_changes_audit_history_once_without_touching_legacy_balances(): void
+    {
+        [, $accountId] = $this->member();
+        [, $otherAccountId] = $this->member();
+        $operator = $this->admin();
+        $legacy = $this->legacyState();
+
+        $this->postJson(route('admin.login.validate'), ['login' => $operator->username, 'password' => self::PASSWORD])
+            ->assertOk()->assertJsonPath('redirect', route('admin.login.otp'));
+        $this->get(route('dxp.operator.index'))->assertRedirect(route('admin.login.otp'));
+        $this->postJson(route('admin.login.otp.validate'), ['otp_code' => session('admin_login_otp_code')])->assertOk();
+        $this->get(route('dxp.operator.index'))->assertOk()
+            ->assertSee('Panel operator')->assertSee('Belum ada perubahan poin.')->assertSee('Menyimpan penyesuaian');
+
+        $credit = $this->adjustment($accountId);
+        $this->postJson(route('dxp.operator.adjust'), $credit)->assertRedirect(route('dxp.operator.index'));
+        $this->postJson(route('dxp.operator.adjust'), $credit)->assertRedirect(route('dxp.operator.index'));
+        $this->postJson(route('dxp.operator.adjust'), [...$credit, 'account_id' => $otherAccountId])->assertConflict();
+        $this->postJson(route('dxp.operator.adjust'), [...$credit, 'amount' => 11])->assertConflict();
+        $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 10]);
+        $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $otherAccountId, 'balance' => 0]);
+
+        $this->postJson(route('dxp.operator.adjust'), [
+            ...$this->adjustment($accountId),
+            'action' => 'debit',
+            'amount' => 3,
+            'reason' => 'correction',
+        ])->assertRedirect(route('dxp.operator.index'));
+        $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 7]);
+        $entries = DB::table('dxp_demo_entries')->where('account_id', $accountId)->orderBy('id')->get();
+        $this->assertCount(2, $entries);
+        $this->assertSame(7, $entries->sum('delta'));
+        $this->assertSame([10, 7], $entries->pluck('balance_after')->all());
+        $this->assertSame([$operator->id, $operator->id], $entries->pluck('operator_admin_id')->all());
+        $this->assertSame(['scenario', 'correction'], $entries->pluck('reason')->all());
+        $this->get(route('dxp.operator.index'))->assertOk()->assertSee('Riwayat audit')->assertSee('+10 DXP')->assertSee('-3 DXP');
+        $this->assertSame($legacy, $this->legacyState());
+
+        $this->postJson(route('admin.logout'))->assertOk();
+        $this->get(route('dxp.operator.index'))->assertRedirect(route('admin.login'));
+    }
+
+    public function test_demo_rejects_unenrolled_admins_non_dummy_identities_and_impersonation(): void
+    {
+        $unregisteredAdmin = $this->admin(enrolled: false);
+        $this->actingAs($unregisteredAdmin, 'admin')->withSession(['admin_otp_verified' => true]);
+        $this->get(route('dxp.operator.index'))->assertForbidden()->assertSee('Akses demonstrasi DXP ditolak');
+
+        $otherAdmin = $this->admin(dummy: false);
+        $this->actingAs($otherAdmin, 'admin');
+        $this->postJson(route('dxp.operator.adjust'))->assertForbidden();
+
+        $operator = $this->admin();
+        $this->actingAs($operator, 'admin')->withSession(['admin_impersonation' => true]);
+        $this->postJson(route('dxp.operator.adjust'))->assertForbidden();
+        session()->forget('admin_impersonation');
+
+        $operator->update(['status' => 0]);
+        $this->actingAs($operator->refresh(), 'admin')->postJson(route('dxp.operator.adjust'))->assertForbidden();
+
+        [$otherUser] = $this->member(dummy: false);
+        $this->actingAs($otherUser, 'web')->withSession(['user_otp_verified' => true]);
+        $this->get(route('dxp.user.index'))->assertForbidden();
+    }
+
+    public function test_adjustment_rejects_invalid_input_and_balance_bounds(): void
+    {
+        [, $accountId] = $this->member();
+        [, $otherId] = $this->member(dummy: false);
+        $this->actingAs($this->admin(), 'admin')->withSession(['admin_otp_verified' => true]);
+
+        foreach ([
+            ['amount', '1.5'],
+            ['amount', 0],
+            ['amount', -1],
+            ['amount', 10001],
+            ['amount', '999999999999999999999'],
+            ['action', 'transfer'],
+            ['reason', ''],
+            ['request_id', 'invalid-key'],
+        ] as [$field, $value]) {
+            $this->postJson(route('dxp.operator.adjust'), [...$this->adjustment($accountId), $field => $value])
+                ->assertUnprocessable()->assertJsonValidationErrors($field);
+        }
+        $this->postJson(route('dxp.operator.adjust'), $this->adjustment($otherId))->assertNotFound();
+        $this->postJson(route('dxp.operator.adjust'), [...$this->adjustment($accountId), 'action' => 'debit'])
+            ->assertUnprocessable()->assertJsonValidationErrors('amount');
+        $this->from(route('dxp.operator.index'))
+            ->post(route('dxp.operator.adjust'), [...$this->adjustment($accountId), 'amount' => 0])
+            ->assertRedirect(route('dxp.operator.index'))->assertSessionHasErrors('amount');
+        $this->get(route('dxp.operator.index'))->assertOk()->assertSee('role="alert"', false);
+        $this->assertDatabaseMissing('dxp_demo_entries', ['account_id' => $accountId]);
+
+        $this->postJson(route('dxp.operator.adjust'), [...$this->adjustment($accountId), 'amount' => 10000])
+            ->assertRedirect(route('dxp.operator.index'));
+        $this->postJson(route('dxp.operator.adjust'), $this->adjustment($accountId))
+            ->assertUnprocessable()->assertJsonValidationErrors('amount');
+        $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 10000]);
+    }
+
+    public function test_failure_between_audit_insert_and_balance_update_rolls_back_both(): void
+    {
+        [, $accountId] = $this->member();
+        $this->actingAs($this->admin(), 'admin')->withSession(['admin_otp_verified' => true]);
+        $payload = $this->adjustment($accountId);
+        $simulateFailure = true;
+        DB::connection()->beforeExecuting(function (string $query) use (&$simulateFailure) {
+            if ($simulateFailure && str_starts_with($query, 'update `dxp_demo_accounts`')) {
+                throw new RuntimeException('Simulated local ledger write failure.');
+            }
+        });
+
+        $this->postJson(route('dxp.operator.adjust'), $payload)->assertServerError();
+        $simulateFailure = false;
+        $this->assertDatabaseMissing('dxp_demo_entries', ['request_id' => $payload['request_id']]);
+        $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 0]);
+        $this->postJson(route('dxp.operator.adjust'), $payload)->assertRedirect(route('dxp.operator.index'));
+        $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 10]);
+    }
+
+    private function member(bool $dummy = true): array
+    {
+        $username = PointsDemo::MEMBER_PREFIX.Str::lower(Str::random(12));
+        $user = User::create([
+            'first_name' => 'Dummy',
+            'last_name' => 'Member',
+            'username' => $username,
+            'email' => $username.'@'.($dummy ? PointsDemo::DOMAIN : 'example.test'),
+            'password' => self::PASSWORD,
+        ]);
+
+        return [$user->refresh(), DB::table('dxp_demo_accounts')->insertGetId(['user_id' => $user->id])];
+    }
+
+    private function admin(bool $enrolled = true, bool $dummy = true): Admin
+    {
+        $username = PointsDemo::OPERATOR_PREFIX.Str::lower(Str::random(12));
+        $admin = Admin::create([
+            'name' => 'Dummy Operator',
+            'username' => $username,
+            'email' => $username.'@'.($dummy ? PointsDemo::DOMAIN : 'example.test'),
+            'password' => self::PASSWORD,
+        ]);
+        if ($enrolled) {
+            DB::table('dxp_demo_operators')->insert(['admin_id' => $admin->id]);
+        }
+
+        return $admin->refresh();
+    }
+
+    private function adjustment(int $accountId): array
+    {
+        return [
+            'account_id' => $accountId,
+            'action' => 'credit',
+            'amount' => 10,
+            'reason' => 'scenario',
+            'request_id' => (string) Str::uuid(),
+        ];
+    }
+
+    private function legacyState(): array
+    {
+        $state = ['users' => DB::table('users')->select('id', 'balance', 'referral_code', 'referrer_id')->orderBy('id')->get()->toJson()];
+        foreach (['transactions', 'deposits', 'withdrawals', 'investments', 'investment_earnings', 'trading_accounts', 'jobs'] as $table) {
+            $state[$table] = DB::table($table)->orderBy('id')->get()->toJson();
+        }
+
+        return $state;
+    }
+}

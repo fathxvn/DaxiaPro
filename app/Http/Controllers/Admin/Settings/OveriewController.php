@@ -272,16 +272,10 @@ class OveriewController extends Controller
 
         $cron_health = CronJob::get();
 
-        $cron_job_curl_commands = [
-            "wget -q -O- " . route('utils.cronjob') . " >/dev/null 2>&1",
-            "curl -s -o /dev/null " . route('utils.cronjob'),
-        ];
-
         return view("templates.$template.blades.admin.settings.cron-jobs", compact(
             'page_title',
             'template',
-            'cron_health',
-            'cron_job_curl_commands'
+            'cron_health'
         ));
     }
 

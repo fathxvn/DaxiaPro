@@ -28,6 +28,8 @@ return [
 
     'env' => env('APP_ENV', 'production'),
 
+    'offline_development' => env('DXP_OFFLINE_DEVELOPMENT', false),
+
     /*
     |--------------------------------------------------------------------------
     | Application Debug Mode

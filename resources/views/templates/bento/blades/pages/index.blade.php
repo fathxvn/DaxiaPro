@@ -38,16 +38,16 @@
     $standoutFeatures = [
         [
             'id' => 'fixed-return',
-            'title' => __('Fixed Return Investment'),
-            'headline' => __('Guaranteed Returns, Institutional Stability.'),
+            'title' => __('Investment Plans'),
+            'headline' => __('Investment Plans and Risk.'),
             'description' => __(
-                'Pick from any of our core investment plans. We allocate capital across diverse, low-volatility sectors to yield consistent, fixed returns.',
+                'Review each plan’s terms, risks and estimated performance.',
             ),
             'details' => [
                 __('Diverse portfolio allocation'),
-                __('Automated monthly yields'),
-                __('Risk-mitigated strategies'),
-                __('Insurance-backed capital'),
+                __('Payout interval specified per plan'),
+                __('Risk profile specified per plan'),
+                __('Capital treatment specified per plan'),
             ],
             'icon' =>
                 '<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>',
@@ -238,13 +238,15 @@
                 <div class="flex items-center gap-2">
                     <div
                         class="w-6 h-6 lg:w-8 lg:h-8 rounded-full bg-orange-500/20 flex items-center justify-center text-orange-500">
-                        <img src="{{ 'https://raw.githubusercontent.com/spothq/cryptocurrency-icons/refs/heads/master/svg/color/' . $btc['logo'] }}"
-                            alt="BTC" class="w-4 h-4 lg:w-5 lg:h-5">
+                        @if (!empty($btc['logo']))
+                            <img src="{{ 'https://raw.githubusercontent.com/spothq/cryptocurrency-icons/refs/heads/master/svg/color/' . $btc['logo'] }}"
+                                alt="" class="w-4 h-4 lg:w-5 lg:h-5">
+                        @endif
                     </div>
                     <div>
                         <div class="text-[8px] lg:text-[10px] text-text-secondary">BTC/USDT</div>
                         @php
-                            $btc_change_percent = $btc['change_1d_percentage'] ?? 0;
+                            $btc_change_percent = $btc['change_1d_percentage'];
                         @endphp
                         <div
                             class="text-[10px] lg:text-xs font-bold {{ $btc_change_percent > 0 ? 'text-green-500' : 'text-red-500' }}">
@@ -259,12 +261,14 @@
                 <div class="flex items-center gap-2">
                     <div
                         class="w-6 h-6 lg:w-8 lg:h-8 rounded-full bg-blue-500/20 flex items-center justify-center text-blue-500">
-                        <img src="{{ $aapl['public_png_logo_url'] ?? '' }}" alt="AAPL" class="w-4 h-4 lg:w-5 lg:h-5">
+                        @if (!empty($aapl['public_png_logo_url']))
+                            <img src="{{ $aapl['public_png_logo_url'] }}" alt="" class="w-4 h-4 lg:w-5 lg:h-5">
+                        @endif
                     </div>
                     <div>
                         <div class="text-[8px] lg:text-[10px] text-text-secondary">AAPL</div>
                         @php
-                            $aapl_change_percent = $aapl['change_1d_percentage'] ?? 0;
+                            $aapl_change_percent = $aapl['change_1d_percentage'];
                         @endphp
                         <div
                             class="text-[10px] lg:text-xs font-bold {{ $aapl_change_percent > 0 ? 'text-green-500' : 'text-red-500' }}">
@@ -302,26 +306,6 @@
                     {{ __('From safe government bonds to high-leverage crypto futures. Master the markets with institutional-grade tools and securities.') }}
                 </p>
 
-                {{-- Stats Grid --}}
-                <div
-                    class="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-8 border-y border-white/5 py-6 mb-12 bg-white/[0.02]">
-                    <div class="text-center">
-                        <div class="text-2xl font-bold text-white">150+</div>
-                        <div class="text-xs text-text-secondary uppercase tracking-wider">{{ __('Countries') }}</div>
-                    </div>
-                    <div class="text-center border-l border-white/5">
-                        <div class="text-2xl font-bold text-white">$10B+</div>
-                        <div class="text-xs text-text-secondary uppercase tracking-wider">{{ __('Volume') }}</div>
-                    </div>
-                    <div class="text-center border-l border-white/5">
-                        <div class="text-2xl font-bold text-white">0%</div>
-                        <div class="text-xs text-text-secondary uppercase tracking-wider">{{ __('Commission') }}</div>
-                    </div>
-                    <div class="text-center border-l border-white/5">
-                        <div class="text-2xl font-bold text-white">24/7</div>
-                        <div class="text-xs text-text-secondary uppercase tracking-wider">{{ __('Support') }}</div>
-                    </div>
-                </div>
             </div>
 
             {{-- Dual CTA --}}
@@ -399,37 +383,6 @@
                     </div>
                 </div>
 
-                {{-- Floating Badges --}}
-                <div
-                    class="absolute -right-4 top-1/4 lg:-right-8 lg:top-1/3 bg-secondary-dark border border-white/10 p-3 lg:p-4 rounded-xl shadow-xl flex items-center gap-3 animate-float scale-90 lg:scale-100 z-20">
-                    <div
-                        class="w-8 h-8 lg:w-10 lg:h-10 rounded-full bg-green-500/20 flex items-center justify-center text-green-500">
-                        <svg class="w-5 h-5 lg:w-6 lg:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                        </svg>
-                    </div>
-                    <div class="hidden sm:block">
-                        <div class="text-xs text-text-secondary">{{ __('Securities Verified') }}</div>
-                        <div class="text-sm font-bold text-white">{{ __('SEC Filed') }}</div>
-                    </div>
-                </div>
-
-                <div
-                    class="absolute -left-4 bottom-1/4 lg:-left-8 lg:bottom-1/3 bg-secondary-dark border border-white/10 p-3 lg:p-4 rounded-xl shadow-xl flex items-center gap-3 animate-float-delayed scale-90 lg:scale-100 z-20">
-                    <div
-                        class="w-8 h-8 lg:w-10 lg:h-10 rounded-full bg-accent-primary/20 flex items-center justify-center text-accent-primary">
-                        <svg class="w-5 h-5 lg:w-6 lg:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z">
-                            </path>
-                        </svg>
-                    </div>
-                    <div class="hidden sm:block">
-                        <div class="text-xs text-text-secondary">{{ __('Total Assets') }}</div>
-                        <div class="text-sm font-bold text-white">$2.4B+</div>
-                    </div>
-                </div>
             </div>
         </div>
     </section>
@@ -441,7 +394,7 @@
                 @for ($i = 0; $i < 4; $i++)
                     @foreach ($marketStats as $stat)
                         @php
-                            $changePct = (float) ($stat['change_1d_percentage'] ?? 0);
+                            $changePct = (float) ($stat['change_1d_percentage']);
                             $isUp = $changePct >= 0;
                             $changeColor = $isUp ? 'text-green-400' : 'text-red-400';
                         @endphp
@@ -454,7 +407,7 @@
                             <div class="flex items-center gap-2">
                                 <span class="font-bold text-white">{{ $stat['ticker'] ?? '???' }}</span>
                                 <span
-                                    class="text-sm {{ $changeColor }}">${{ number_format($stat['current_price'] ?? 0, 2) }}</span>
+                                    class="text-sm {{ $changeColor }}">${{ number_format($stat['current_price'], 2) }}</span>
                                 <span
                                     class="text-xs {{ $changeColor }} bg-white/5 px-1.5 py-0.5 rounded">{{ $isUp ? '+' : '' }}{{ number_format($changePct, 2) }}%</span>
                             </div>
@@ -686,7 +639,7 @@
                     </div>
                     <div class="md:text-right">
                         <p class="text-text-secondary max-w-sm ml-auto text-sm lg:text-base leading-relaxed">
-                            {{ __('Access professionally managed investment strategies. We handle the complexity, you secure the returns.') }}
+                            {{ __('Compare plan terms, risk profiles and estimated returns.') }}
                         </p>
                     </div>
                 </div>
@@ -878,7 +831,7 @@
                                     class="text-transparent bg-clip-text bg-gradient-to-r from-white to-white/40">{{ __('Financial Growth.') }}</span>
                             </h2>
                             <p class="text-text-secondary text-lg mb-10 max-w-md">
-                                {{ __('Calculate your potential earnings in seconds. Select a strategy and visualize your institutional-grade returns.') }}
+                                {{ __('Explore an illustrative scenario based on the selected plan. Actual results may differ, and these estimates are not available to withdraw.') }}
                             </p>
 
                             <div class="space-y-6">
@@ -1006,7 +959,7 @@
                                     <div class="p-6 rounded-3xl bg-white/[0.03] border border-white/5">
                                         <div
                                             class="text-[9px] font-bold text-text-secondary uppercase tracking-[0.2em] mb-2">
-                                            {{ __('Total Profit') }}</div>
+                                            {{ __('Illustrative Profit') }}</div>
                                         <div class="text-2xl font-black text-emerald-400 font-mono"
                                             id="total-profit-display">
                                             {{ getSetting('currency_symbol', '$') }}0.00</div>
@@ -1014,7 +967,7 @@
                                     <div class="p-6 rounded-3xl bg-white/[0.03] border border-white/5">
                                         <div
                                             class="text-[9px] font-bold text-text-secondary uppercase tracking-[0.2em] mb-2">
-                                            {{ __('Net Payout') }}</div>
+                                            {{ __('Illustrative Ending Value') }}</div>
                                         <div class="text-2xl font-black text-white font-mono" id="net-payout-display">
                                             {{ getSetting('currency_symbol', '$') }}0.00</div>
                                     </div>
@@ -1121,7 +1074,7 @@
                                 </div>
                                 <div class="text-[10px] font-bold text-emerald-400 flex items-center gap-2">
                                     <div class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></div>
-                                    {{ __('LIVE NODE') }}
+                                    {{ __('Market Snapshot') }}
                                 </div>
                             </div>
 
@@ -1133,9 +1086,8 @@
                                             BTC / USDT</div>
                                         <div class="text-3xl font-black text-white font-mono tracking-tighter">
                                             @php
-                                                $btc_current_price = $btc['current_price'] ?? 0;
-                                                $btc_change = $btc['change_1d'] ?? 0;
-                                                $btc_change_percent = $btc['change_1d_percent'] ?? 0;
+                                                $btc_current_price = $btc['current_price'];
+                                                $btc_change_percent = $btc['change_1d_percentage'];
 
                                             @endphp
                                             {{ number_format($btc_current_price, 2) }}
@@ -1143,7 +1095,6 @@
                                         <div
                                             class="text-sm font-mono {{ $btc_change_percent >= 0 ? 'text-emerald-400' : 'text-rose-400' }}">
                                             {{ $btc_change_percent >= 0 ? '+' : '' }}{{ number_format($btc_change_percent, 2) }}%
-                                            (${{ $btc_change >= 0 ? '+' : '' }}{{ number_format($btc_change, 2) }})
                                         </div>
                                     </div>
                                     <div class="flex gap-2">
@@ -1156,14 +1107,6 @@
                                     </div>
                                 </div>
 
-                                {{-- Fake Chart Lines --}}
-                                <div
-                                    class="mt-auto h-32 flex items-end gap-[2px] opacity-40 group-hover/terminal:opacity-60 transition-opacity">
-                                    @foreach (range(1, 40) as $i)
-                                        <div class="flex-1 bg-gradient-to-t {{ $i % 3 == 0 ? 'from-rose-500/50 to-rose-400' : 'from-emerald-500/50 to-emerald-400' }} rounded-t-sm"
-                                            style="height: {{ rand(20, 90) }}%"></div>
-                                    @endforeach
-                                </div>
                             </div>
 
                             {{-- Live Technical Analysis Widget (acting as depth/sentiment) --}}
@@ -1180,33 +1123,9 @@
                             class="absolute -top-6 -right-6 lg:-right-12 bg-secondary-dark border border-white/10 p-4 rounded-2xl shadow-2xl animate-float z-20">
                             <div class="text-[10px] text-text-secondary font-bold uppercase tracking-widest mb-1">
                                 {{ __('Trading Vol') }}</div>
-                            @php
-                                function shortNumber($num)
-                                {
-                                    $num = (float) $num;
-
-                                    if ($num >= 1_000_000_000_000) {
-                                        return round($num / 1_000_000_000_000, 1) . 'T';
-                                    }
-
-                                    if ($num >= 1_000_000_000) {
-                                        return round($num / 1_000_000_000, 1) . 'B';
-                                    }
-
-                                    if ($num >= 1_000_000) {
-                                        return round($num / 1_000_000, 1) . 'M';
-                                    }
-
-                                    if ($num >= 1_000) {
-                                        return round($num / 1_000, 1) . 'K';
-                                    }
-
-                                    return number_format($num, 0);
-                                }
-
-                                $btc_volume = shortNumber($btc['quote_volume'] ?? 0);
-                            @endphp
-                            <div class="text-xl font-black text-white">${{ $btc_volume }}+</div>
+                            <div class="text-xl font-black text-white">
+                                {{ is_numeric($btc['quote_volume'] ?? null) ? number_format($btc['quote_volume'], 0) . ' USDT' : __('Unavailable') }}
+                            </div>
                         </div>
                     </div>
                 </div>
