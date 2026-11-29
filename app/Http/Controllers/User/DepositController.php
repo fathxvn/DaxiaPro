@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Deposit;
 use App\Models\PaymentMethod;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 use Barryvdh\DomPDF\Facade\Pdf as PDF;
@@ -189,9 +190,37 @@ class DepositController extends Controller
     //Start Payment
     public function startNewDeposit(Request $request)
     {
+        $minDeposit = getSetting('min_deposit');
+        $maxDeposit = getSetting('max_deposit');
+
+        abort_unless(
+            is_numeric($minDeposit)
+            && is_numeric($maxDeposit)
+            && is_finite((float) $minDeposit)
+            && is_finite((float) $maxDeposit)
+            && $minDeposit >= 0
+            && $maxDeposit > 0
+            && $maxDeposit >= $minDeposit,
+            503,
+            __('Deposit configuration is unavailable.')
+        );
+
         $validated = $request->validate([
-            'payment_method_id' => 'required|exists:payment_methods,id',
-            'amount' => 'required|numeric',
+            'payment_method_id' => [
+                'bail',
+                'required',
+                'integer',
+                Rule::exists('payment_methods', 'id')
+                ->where('status', 'enabled'),
+            ],
+            'amount' => [
+                'bail',
+                'required',
+                'numeric',
+                'gt:0',
+                'min:' . $minDeposit,
+                'max:' . $maxDeposit,
+            ],
         ]);
 
         $payment_method = PaymentMethod::where('id', $request->payment_method_id)->first();

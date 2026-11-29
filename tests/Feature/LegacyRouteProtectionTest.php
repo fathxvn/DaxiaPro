@@ -175,6 +175,79 @@ class LegacyRouteProtectionTest extends TestCase
     }
 
 
+    public function test_deposit_rejects_invalid_input(): void
+    {
+        config(['app.offline_development' => false]);
+
+        Setting::create([
+            'key' => 'min_deposit',
+            'value' => '1',
+        ]);
+
+        Setting::create([
+            'key' => 'max_deposit',
+            'value' => '6000',
+        ]);
+
+        Cache::forget('core_site_settings');
+        $this->app->forgetInstance('website_settings');
+
+        $user = $this->user('deposit_validation_user');
+
+        $methodId = DB::table('payment_methods')->insertGetId([
+            'name' => 'Dummy validation method',
+            'logo' => 'dummy.png',
+            'type' => 'crypto',
+            'class' => 'manual',
+            'pay' => 'manual',
+            'payment_information' => '{}',
+            'status' => 'enabled',
+        ]);
+
+        $this->actingAs($user);
+
+        foreach ([
+            -100,
+            -1,
+            0,
+            0.5,
+            6001,
+            1000000,
+            'invalid',
+            null,
+            ['invalid'],
+        ] as $amount) {
+            $this->postJson(
+                route('user.deposits.new-validate'),
+                [
+                    'payment_method_id' => $methodId,
+                    'amount' => $amount,
+                ]
+            )
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('amount')
+                ->assertSessionMissing('user_payment_details');
+        }
+
+        DB::table('payment_methods')
+            ->where('id', $methodId)
+            ->update(['status' => 'disabled']);
+
+        $this->postJson(
+            route('user.deposits.new-validate'),
+            [
+                'payment_method_id' => $methodId,
+                'amount' => 10,
+            ]
+        )
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('payment_method_id')
+            ->assertSessionMissing('user_payment_details');
+
+        $this->assertDatabaseCount('deposits', 0);
+    }
+
+
     private function user(string $username): User
     {
         return User::create([
