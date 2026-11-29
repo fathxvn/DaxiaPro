@@ -14,11 +14,6 @@ return Application::configure(basePath: dirname(__DIR__))
                 ->name('user.')
                 ->group(base_path('routes/user.php'));
 
-            Route::middleware('web')
-                ->prefix('utils')
-                ->name('utils.')
-                ->group(base_path('routes/utils.php'));
-
             Route::middleware('api')
                 ->prefix('api/v1')
                 ->name('api.v1.')
@@ -28,9 +23,18 @@ return Application::configure(basePath: dirname(__DIR__))
                 ->prefix('admin')
                 ->name('admin.')
                 ->group(base_path('routes/admin.php'));
+
+            Route::middleware('web')->group(base_path('routes/dxp.php'));
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->web(prepend: [\App\Http\Middleware\LimitOfflineDevelopmentRoutes::class]);
+        $middleware->api(prepend: [\App\Http\Middleware\LimitOfflineDevelopmentRoutes::class]);
+        $middleware->prependToPriorityList(
+            \Illuminate\Session\Middleware\StartSession::class,
+            \App\Http\Middleware\EnsurePointsDemoAvailable::class,
+        );
+
         $middleware->web(append: [
             \App\Http\Middleware\SetLocale::class,
         ]);

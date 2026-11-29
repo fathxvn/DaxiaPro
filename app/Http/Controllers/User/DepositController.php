@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Deposit;
 use App\Models\PaymentMethod;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 use Barryvdh\DomPDF\Facade\Pdf as PDF;
@@ -165,10 +166,7 @@ class DepositController extends Controller
         $template = config('site.template');
         $page_title = __('View Deposit');
         $transaction_reference = $request->route('transaction_reference');
-        $deposit = Deposit::where('transaction_reference', $transaction_reference)->first();
-        if (!$deposit) {
-            return redirect()->route('user.deposits.index')->with('error', __('Deposit not found'));
-        }
+        $deposit = $request->user()->deposits()->where('transaction_reference', $transaction_reference)->firstOrFail();
         return view("templates.$template.blades.user.deposits.view", compact(
             'page_title',
             'deposit'
@@ -192,9 +190,37 @@ class DepositController extends Controller
     //Start Payment
     public function startNewDeposit(Request $request)
     {
+        $minDeposit = getSetting('min_deposit');
+        $maxDeposit = getSetting('max_deposit');
+
+        abort_unless(
+            is_numeric($minDeposit)
+            && is_numeric($maxDeposit)
+            && is_finite((float) $minDeposit)
+            && is_finite((float) $maxDeposit)
+            && $minDeposit >= 0
+            && $maxDeposit > 0
+            && $maxDeposit >= $minDeposit,
+            503,
+            __('Deposit configuration is unavailable.')
+        );
+
         $validated = $request->validate([
-            'payment_method_id' => 'required|exists:payment_methods,id',
-            'amount' => 'required|numeric',
+            'payment_method_id' => [
+                'bail',
+                'required',
+                'integer',
+                Rule::exists('payment_methods', 'id')
+                ->where('status', 'enabled'),
+            ],
+            'amount' => [
+                'bail',
+                'required',
+                'numeric',
+                'gt:0',
+                'min:' . $minDeposit,
+                'max:' . $maxDeposit,
+            ],
         ]);
 
         $payment_method = PaymentMethod::where('id', $request->payment_method_id)->first();
@@ -230,6 +256,14 @@ class DepositController extends Controller
 
         if (!$payment_method) {
             return redirect()->route('user.deposits.new')->with('error', __('Payment method not found'));
+        }
+
+        if ($payment_method->status !== 'enabled') {
+            return redirect()->route('user.deposits.index')
+            ->with('error', __(
+                'This payment method is no longer available. '
+                . 'If you have already paid, please contact support.'
+            ));
         }
 
         // if its ajax request return json
@@ -522,9 +556,28 @@ class DepositController extends Controller
         $totalAmount = (clone $query)->sum('amount');
 
         // Sorting
+        $allowedSorts = [
+            'created_at',
+            'amount',
+            'status',
+        ];
+
         $sort = $request->get('sort', 'created_at');
-        // direction is only allowed to be 'asc' or 'desc', else default to 'desc'
-        $direction = in_array(strtolower($request->get('direction')), ['asc', 'desc']) ? $request->get('direction') : 'desc';
+
+        if (!is_string($sort) || !in_array($sort, $allowedSorts, true)) {
+            $sort = 'created_at';
+        }
+
+        $direction = $request->get('direction', 'desc');
+
+        $direction = is_string($direction)
+            ? strtolower($direction)
+            : 'desc';
+
+        if (!in_array($direction, ['asc', 'desc'], true)) {
+            $direction = 'desc';
+        }
+
         $query->orderBy($sort, $direction);
 
         $deposits = $query->paginate(getSetting('pagination', 15))->appends($request->all());

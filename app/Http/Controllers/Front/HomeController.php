@@ -7,6 +7,7 @@ use App\Models\InvestmentPlan;
 use App\Models\ManagementTeam;
 use App\Models\ClientReview;
 use App\Services\LozandServices;
+use App\Support\OfflineDevelopment;
 use Illuminate\Http\Request;
 
 class HomeController extends Controller
@@ -14,8 +15,36 @@ class HomeController extends Controller
     public function index()
     {
         $page_title = __("Home");
-
         $template = config('site.template');
+        $unavailableView = "templates.$template.blades.pages.home-unavailable";
+
+        if (OfflineDevelopment::active()) {
+            return view($unavailableView, compact('page_title'));
+        }
+
+        $lozand = new LozandServices();
+        $marketStats = $lozand->marketStocks()['data'] ?? [];
+        if (!is_array($marketStats)) {
+            return view($unavailableView, compact('page_title'));
+        }
+        $marketStats = array_filter($marketStats, fn ($ticker) => is_array($ticker)
+            && !empty($ticker['ticker'])
+            && is_numeric($ticker['current_price'] ?? null)
+            && is_numeric($ticker['change_1d_percentage'] ?? null));
+        if ($marketStats === []) {
+            return view($unavailableView, compact('page_title'));
+        }
+
+        $aapl = $lozand->ticker('AAPL')['data'] ?? [];
+        if (!is_numeric($aapl['change_1d_percentage'] ?? null)) {
+            return view($unavailableView, compact('page_title'));
+        }
+
+        $btc = $lozand->futureTicker('BTCUSDT')['data'] ?? [];
+        if (!is_numeric($btc['change_1d_percentage'] ?? null) || !is_numeric($btc['current_price'] ?? null)) {
+            return view($unavailableView, compact('page_title'));
+        }
+
         $investmentPlans = InvestmentPlan::active()
             ->orderBy('min_investment')
             // ->limit(3)
@@ -27,26 +56,7 @@ class HomeController extends Controller
             return asset('assets/templates/' . $template . '/images/mockups/' . basename($image));
         }, $images);
 
-        $lozand = new LozandServices();
-        $stocks = $lozand->marketStocks();
-        $marketStats = [];
-        if ($stocks['status'] == 'success') {
-            $marketStats = $stocks['data'];
-        }
-
         $regulatoryCompliance = json_decode(getSetting('regulatory_compliance'), true);
-
-        $aaple = [];
-        $aapl_data_request = $lozand->ticker("AAPL");
-        if ($aapl_data_request['status'] == 'success') {
-            $aapl = $aapl_data_request['data'];
-        }
-
-        $btc = [];
-        $btc_data_request = $lozand->futureTicker("BTCUSDT");
-        if ($btc_data_request['status'] == 'success') {
-            $btc = $btc_data_request['data'];
-        }
 
         $sectors = config('sectors');
 

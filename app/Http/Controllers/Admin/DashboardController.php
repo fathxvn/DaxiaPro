@@ -23,14 +23,25 @@ use App\Models\TradingAccount;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Withdrawal;
+use App\Services\DashboardExchangeRate;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class DashboardController extends Controller
 {
-    public function index()
+    public function index(DashboardExchangeRate $exchangeRate)
     {
         $page_title = 'Dashboard';
+        $rate = $exchangeRate->get();
+        if ($rate === null) {
+            $template = config('site.template');
+
+            return view("templates.$template.blades.partials.dashboard-unavailable", [
+                'page_title' => $page_title,
+                'layout' => "templates.$template.blades.admin.layouts.admin",
+            ]);
+        }
+
         $top_cards = [];
         $users_metrics = [
             'total' => User::count(),
@@ -56,7 +67,6 @@ class DashboardController extends Controller
         ];
 
         // convert all to system currency,
-        $rate = rateConverter(1, 'USD', getSetting('currency'), 'gen')['converted_amount'];
         $futures_conversion = $system_equity_metrics['futures_balance'] * $rate;
         $margin_conversion = $system_equity_metrics['margin_balance'] * $rate;
         $forex_conversion = $system_equity_metrics['forex_balance'] * $rate;

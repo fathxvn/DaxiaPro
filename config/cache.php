@@ -49,8 +49,8 @@ return [
 
         'file' => [
             'driver' => 'file',
-            'path' => storage_path('framework/cache/data'),
-            'lock_path' => storage_path('framework/cache/data'),
+            'path' => env('DXP_FILE_CACHE_PATH', storage_path('framework/cache/data')),
+            'lock_path' => env('DXP_FILE_CACHE_PATH', storage_path('framework/cache/data')),
         ],
 
         'memcached' => [

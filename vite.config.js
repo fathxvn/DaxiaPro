@@ -32,12 +32,7 @@ export default defineConfig({
         tailwindcss(),
     ],
     server: {
-        host: 'lozand.local',
-        cors: true,
-        https: {
-            key: fs.readFileSync('C:/laragon/etc/ssl/laragon.key'),
-            cert: fs.readFileSync('C:/laragon/etc/ssl/laragon.crt'),
-        },
+        host: '127.0.0.1',
         watch: {
             ignored: ['**/storage/framework/views/**'],
         },

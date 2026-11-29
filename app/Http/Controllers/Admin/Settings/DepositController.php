@@ -92,6 +92,16 @@ class DepositController extends Controller
             ], 403);
         }
 
+        if ($gateway->deposits()->exists()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => __(
+                    'This payment method has deposit history and cannot '
+                    . 'be deleted. Please disable it instead.'
+                ),
+            ], 409);
+        }
+
         $gateway->delete();
 
         return response()->json([
