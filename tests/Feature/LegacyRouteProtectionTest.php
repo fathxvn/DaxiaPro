@@ -247,6 +247,40 @@ class LegacyRouteProtectionTest extends TestCase
         $this->assertDatabaseCount('deposits', 0);
     }
 
+    public function test_disabled_payment_method_cannot_display_payment_instructions(): void
+    {
+        config(['app.offline_development' => false]);
+
+        $user = $this->user('disabled_method_user');
+
+        $methodId = DB::table('payment_methods')->insertGetId([
+            'name' => 'Dummy disabled method',
+            'logo' => 'dummy.png',
+            'type' => 'crypto',
+            'class' => 'manual',
+            'pay' => 'manual',
+            'payment_information' => '{}',
+            'status' => 'disabled',
+        ]);
+
+        $this->actingAs($user)
+            ->withSession([
+                'user_payment_details' => [
+                    'amount' => 100,
+                    'payment_method_id' => $methodId,
+                ],
+            ])
+            ->get(route('user.deposits.new.manual'))
+            ->assertRedirect(route('user.deposits.index'))
+            ->assertSessionHas('error')
+            ->assertSessionHas(
+                'user_payment_details.payment_method_id',
+                $methodId
+            );
+
+        $this->assertDatabaseCount('deposits', 0);
+    }
+
 
     private function user(string $username): User
     {

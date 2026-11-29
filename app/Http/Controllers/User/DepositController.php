@@ -258,6 +258,14 @@ class DepositController extends Controller
             return redirect()->route('user.deposits.new')->with('error', __('Payment method not found'));
         }
 
+        if ($payment_method->status !== 'enabled') {
+            return redirect()->route('user.deposits.index')
+            ->with('error', __(
+                'This payment method is no longer available. '
+                . 'If you have already paid, please contact support.'
+            ));
+        }
+
         // if its ajax request return json
         if (!array_key_exists('expires_at', $user_payment_details)) {
             // calculate fee from getsetting, fee is stored as percent .eg 5, calculate the fee amount,
