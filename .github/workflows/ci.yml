@@ -1,0 +1,149 @@
+
+name: DaxiaPro CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Laravel Regression Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    env:
+      COMPOSE_PROJECT_NAME: daxiapro-dev
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Prepare CI environment
+        run: |
+          echo "DXP_UID=$(id -u)" >> "$GITHUB_ENV"
+          echo "DXP_GID=$(id -g)" >> "$GITHUB_ENV"
+
+          test ! -e .env
+          cp .env.example .env
+
+          sed -i '/^APP_KEY=/d' .env
+          sed -i '/^DB_PASSWORD=/d' .env
+
+          printf 'APP_KEY=base64:%s\n' \
+            "$(openssl rand -base64 32)" >> .env
+
+          printf 'DB_PASSWORD=local-dev-only\n' >> .env
+
+          mkdir -p vendor
+          mkdir -p storage/framework/cache/data
+          mkdir -p storage/framework/sessions
+          mkdir -p storage/framework/views
+          mkdir -p storage/logs
+          mkdir -p storage/untranslated
+          mkdir -p bootstrap/cache
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+
+      - name: Build frontend assets
+        run: |
+          npm run build
+          test -s public/build/manifest.json
+
+      - name: Build PHP container
+        run: docker compose build app
+
+      - name: Install Composer dependencies
+        run: |
+          docker compose run --rm --no-deps \
+            composer-dependencies
+
+      - name: PHP syntax check
+        run: |
+          docker compose run --rm --no-deps app \
+            sh -ec 'find app bootstrap config routes tests database \
+              -type f -name "*.php" -print0 \
+              | xargs -0 -r -n 1 php -l'
+
+      - name: SQLite regression tests
+        run: |
+          docker compose run --rm --no-deps \
+            -e APP_ENV=testing \
+            -e DB_CONNECTION=sqlite \
+            -e DB_DATABASE=:memory: \
+            -e LOG_CHANNEL=null \
+            -e CACHE_STORE=array \
+            -e SESSION_DRIVER=array \
+            -e DXP_OFFLINE_DEVELOPMENT=false \
+            app php vendor/bin/phpunit \
+            --do-not-cache-result --testdox
+
+      - name: Start MySQL
+        run: docker compose up -d mysql
+
+      - name: Wait for MySQL
+        run: |
+          for attempt in $(seq 1 60); do
+            if docker compose exec -T mysql sh -c \
+              'MYSQL_PWD="$MYSQL_PASSWORD" mysql \
+              -h 127.0.0.1 -u "$MYSQL_USER" \
+              "$MYSQL_DATABASE" -e "SELECT 1"' \
+              >/dev/null 2>&1; then
+              echo "MySQL is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "MySQL readiness check failed"
+          exit 1
+
+      - name: Prepare MySQL database
+        run: |
+          docker compose run --rm --no-deps \
+            app php artisan migrate --force --no-interaction
+
+          docker compose run --rm --no-deps \
+            app php artisan db:seed \
+            --class=LocalBaselineSeeder \
+            --force --no-interaction
+
+          docker compose run --rm --no-deps \
+            app php artisan migrate \
+            --path=database/local/dxp \
+            --force --no-interaction
+
+          docker compose run --rm --no-deps \
+            app php artisan migrate:status \
+            --path=database/local/dxp
+
+      - name: MySQL smoke tests
+        run: |
+          docker compose run --rm --no-deps \
+            -e APP_ENV=testing \
+            -e LOG_CHANNEL=null \
+            -e CACHE_STORE=array \
+            -e SESSION_DRIVER=array \
+            app php vendor/bin/phpunit tests/Smoke \
+            --do-not-cache-result --testdox
+
+      - name: Cleanup CI environment
+        if: always()
+        run: docker compose down --volumes --remove-orphans
