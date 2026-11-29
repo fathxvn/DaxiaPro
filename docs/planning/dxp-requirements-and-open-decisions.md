@@ -75,3 +75,35 @@ Implementasi dan hasil pengujian Phase 2 tercatat di [laporan verifikasi](../aud
 - Verifikasi kepatuhan, pendanaan, serta kelayakan finansial.
 
 Seluruh kebutuhan baru dicatat sebagai requirement client dan belum merupakan persetujuan aktivasi transaksi finansial. Demonstrasi Phase 2 tetap terisolasi dari saldo member dan pembayaran sungguhan.
+
+## Rancangan integrasi Deposit–DXP
+
+### Kondisi sistem existing
+
+- Deposit menggunakan mekanisme persetujuan admin.
+- Deposit yang berstatus completed menambah saldo finansial pengguna.
+- Histori transaksi dicatat melalui fungsi `recordTransaction()`.
+- Ledger DXP demonstrasi masih terpisah dari sistem deposit.
+- Belum tersedia integrasi Deposit–DXP.
+
+### Kebutuhan bisnis dari client
+
+- Deposit menggunakan USDT.
+- DXP memiliki referensi nilai terhadap USD.
+- Client mengusulkan pembagian 80% USDT dan 20% DXP pada alur investasi.
+- Hubungan antara deposit, pembelian paket investasi, dan penerbitan DXP perlu dikonfirmasi agar tidak terjadi kesalahan interpretasi.
+
+### Release blocker
+
+- Persetujuan deposit existing belum menggunakan transaksi database atomik pada controller yang diperiksa.
+- Perlindungan concurrent approval belum memadai.
+- Penghapusan histori deposit masih tersedia.
+- Presisi nominal finansial membutuhkan evaluasi.
+- Mekanisme rekonsiliasi pembayaran dan histori belum terverifikasi.
+- Kepatuhan, pendanaan, dan kelayakan skema finansial belum terverifikasi.
+
+### Batas implementasi
+
+Pada tahap review awal, ledger DXP tetap menggunakan akun dummy dan poin non-moneter. Tidak ada perubahan saldo finansial member, penerbitan DXP bernilai uang, ataupun integrasi pembayaran sungguhan.
+
+Implementasi finansial membutuhkan keputusan bisnis, verifikasi kelayakan, serta pengujian tambahan sebelum aktivasi.
