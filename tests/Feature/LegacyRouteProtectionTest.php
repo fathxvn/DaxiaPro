@@ -6,6 +6,7 @@ use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -63,6 +64,116 @@ class LegacyRouteProtectionTest extends TestCase
         $this->actingAs($owner)->get($detail)->assertOk()->assertSee('fixture-deposit-reference');
         $this->get(route('user.deposits.view', 'missing-fixture'))->assertNotFound();
     }
+
+
+    public function test_deposit_history_validates_sorting_parameters(): void
+    {
+    config(['app.offline_development' => false]);
+
+    Setting::create([
+        'key' => 'decimal_places',
+        'value' => '2',
+    ]);
+
+    Cache::forget('core_site_settings');
+
+    $this->app->forgetInstance('website_settings');
+
+    $this->assertSame('2', (string) getSetting('decimal_places'));
+
+    $owner = $this->user('sorting_owner');
+    $other = $this->user('sorting_other');
+
+        $method = DB::table('payment_methods')->insertGetId([
+            'name' => 'Dummy method',
+            'logo' => 'dummy.png',
+            'type' => 'crypto',
+            'class' => 'manual',
+            'pay' => 'manual',
+            'payment_information' => '{}',
+            'status' => 'disabled',
+        ]);
+
+        $fixtures = [
+            [$owner->id, 'deposit-a', '30', '2026-01-01 10:00:00'],
+            [$owner->id, 'deposit-b', '10', '2026-01-02 10:00:00'],
+            [$owner->id, 'deposit-c', '20', '2026-01-03 10:00:00'],
+            [$other->id, 'other-deposit', '99', '2026-01-04 10:00:00'],
+        ];
+
+        foreach ($fixtures as [$userId, $reference, $amount, $date]) {
+            DB::table('deposits')->insert([
+                'user_id' => $userId,
+                'payment_method_id' => $method,
+                'amount' => $amount,
+                'converted_amount' => $amount,
+                'fee_percent' => '0',
+                'fee_amount' => '0',
+                'total_amount' => $amount,
+                'exchange_rate' => '1',
+                'transaction_reference' => $reference,
+                'expires_at' => '0',
+                'currency' => 'USD',
+                'structured_data' => '{}',
+                'status' => 'pending',
+                'created_at' => $date,
+                'updated_at' => $date,
+            ]);
+        }
+
+        $this->actingAs($owner);
+
+        $cases = [
+            [
+                ['sort' => 'created_at', 'direction' => 'asc'],
+                ['deposit-a', 'deposit-b', 'deposit-c'],
+            ],
+            [
+                ['sort' => 'created_at', 'direction' => 'desc'],
+                ['deposit-c', 'deposit-b', 'deposit-a'],
+            ],
+            [
+                ['sort' => 'amount', 'direction' => 'asc'],
+                ['deposit-b', 'deposit-c', 'deposit-a'],
+            ],
+            [
+                ['sort' => 'amount', 'direction' => 'desc'],
+                ['deposit-a', 'deposit-c', 'deposit-b'],
+            ],
+            [
+                ['sort' => 'invalid_column', 'direction' => 'desc'],
+                ['deposit-c', 'deposit-b', 'deposit-a'],
+            ],
+            [
+                ['sort' => 'created_at', 'direction' => 'invalid'],
+                ['deposit-c', 'deposit-b', 'deposit-a'],
+            ],
+            [
+                ['sort' => ['created_at'], 'direction' => ['asc']],
+                ['deposit-c', 'deposit-b', 'deposit-a'],
+            ],
+            [
+                ['sort' => 'created_at', 'direction' => 'ASC'],
+                ['deposit-a', 'deposit-b', 'deposit-c'],
+            ],
+            [
+                [],
+                ['deposit-c', 'deposit-b', 'deposit-a'],
+            ],
+        ];
+
+        foreach ($cases as [$parameters, $expected]) {
+            $this->get(route('user.deposits.pending', $parameters))
+                ->assertOk()
+                ->assertViewHas('deposits', function ($deposits) use ($expected) {
+                    return $deposits->getCollection()
+                        ->pluck('transaction_reference')
+                        ->all() === $expected;
+                })
+                ->assertDontSee('other-deposit');
+        }
+    }
+
 
     private function user(string $username): User
     {
