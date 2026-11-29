@@ -12,6 +12,11 @@ final class PointsDemoLedger
     public function adjust(int $operatorId, int $accountId, string $requestId, int $delta, string $reason): void
     {
         abort_unless(PointsDemo::enabled(), 404);
+        if (!array_key_exists($reason, PointsDemo::REASONS)){
+            throw ValidationException::withMessages([
+                'reason' => 'Alasan penyesuain DXP tidak valid.',
+            ]);
+        }
 
         DB::transaction(function () use ($operatorId, $accountId, $requestId, $delta, $reason) {
             // Serialize requests by operator before checking the replay key.

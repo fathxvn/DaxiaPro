@@ -195,6 +195,39 @@ class PointsDemoTest extends LocalMysqlTestCase
         $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 10]);
     }
 
+    public function test_ledger_rejects_invalid_reason(): void
+    {
+        [, $accountId] = $this->member();
+        $operator = $this->admin();
+        $requestId = (string) Str::uuid();
+
+        try {
+            app(PointsDemoLedger::class)->adjust(
+                $operator->id,
+                $accountId,
+                $requestId,
+                10,
+                'invalid-reason'
+            );
+
+            $this->fail('Invalid reason must be rejected.');
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            $this->assertArrayHasKey(
+                'reason',
+                $exception->errors()
+            );
+        }
+
+        $this->assertDatabaseMissing('dxp_demo_entries', [
+            'request_id' => $requestId,
+        ]);
+
+        $this->assertDatabaseHas('dxp_demo_accounts', [
+            'id' => $accountId,
+            'balance' => 0,
+        ]);
+    }
+
     private function member(bool $dummy = true): array
     {
         $username = PointsDemo::MEMBER_PREFIX.Str::lower(Str::random(12));
