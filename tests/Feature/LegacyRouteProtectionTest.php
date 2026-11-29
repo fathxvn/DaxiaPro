@@ -281,6 +281,58 @@ class LegacyRouteProtectionTest extends TestCase
         $this->assertDatabaseCount('deposits', 0);
     }
 
+    public function test_payment_method_with_deposit_history_cannot_be_deleted(): void
+    {
+        $user = $this->user('deposit_history_user');
+
+        $methodId = DB::table('payment_methods')->insertGetId([
+            'name' => 'Dummy history method',
+            'logo' => 'dummy.png',
+            'type' => 'crypto',
+            'class' => 'manual',
+            'pay' => 'manual',
+            'payment_information' => '{}',
+            'status' => 'enabled',
+        ]);
+
+        $depositId = DB::table('deposits')->insertGetId([
+            'user_id' => $user->id,
+            'payment_method_id' => $methodId,
+            'amount' => '100',
+            'converted_amount' => '100',
+            'fee_percent' => '0',
+            'fee_amount' => '0',
+            'total_amount' => '100',
+            'exchange_rate' => '1',
+            'transaction_reference' => 'dummy-history-reference',
+            'transaction_hash' => 'dummy-history-hash',
+            'expires_at' => (string) now()->addHour()->timestamp,
+            'currency' => 'USD',
+            'structured_data' => '{}',
+            'status' => 'completed',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $controller = app(
+            \App\Http\Controllers\Admin\Settings\DepositController::class
+        );
+
+        $response = $controller->delete($methodId);
+
+        $this->assertSame(409, $response->getStatusCode());
+
+        $this->assertDatabaseHas('payment_methods', [
+            'id' => $methodId,
+        ]);
+
+        $this->assertDatabaseHas('deposits', [
+            'id' => $depositId,
+            'payment_method_id' => $methodId,
+            'status' => 'completed',
+        ]);
+    }
+
 
     private function user(string $username): User
     {
