@@ -557,7 +557,7 @@ class DepositController extends Controller
 
         // Sorting
         $allowedSorts = [
-            'create d_at',
+            'created_at',
             'amount',
             'status',
         ];

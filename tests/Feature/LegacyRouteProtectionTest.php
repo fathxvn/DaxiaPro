@@ -125,6 +125,10 @@ class LegacyRouteProtectionTest extends TestCase
 
         $cases = [
             [
+                ['sort' => 'create d_at', 'direction' => 'desc'],
+                ['deposit-c', 'deposit-b', 'deposit-a'],
+            ],
+            [
                 ['sort' => 'created_at', 'direction' => 'asc'],
                 ['deposit-a', 'deposit-b', 'deposit-c'],
             ],
