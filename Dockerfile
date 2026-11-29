@@ -2,6 +2,7 @@ FROM php:8.4-cli-bookworm
 
 RUN apt-get update && apt-get install -y \
     git unzip \
+    default-mysql-client \
     libpng-dev libjpeg62-turbo-dev \
     libfreetype6-dev libzip-dev \
     libonig-dev libicu-dev \
