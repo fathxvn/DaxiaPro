@@ -37,3 +37,41 @@ Dokumen ringkasan pemilik yang disebut dalam brief Phase 2 belum tersedia dalam 
 - Catatan Credit/Debit finansial, idempotensi gateway, presisi nominal dan pemisahan izin operator legacy masih membutuhkan review dan remediasi terpisah. [Audit arsitektur](../audit/financial-architecture-review.md)
 
 Implementasi dan hasil pengujian Phase 2 tercatat di [laporan verifikasi](../audit/phase-2-implementation-and-verification.md).
+
+## Rekonsiliasi kebutuhan client — 29 November 2026
+
+### Kebutuhan P2P yang disampaikan client
+
+- Nama resmi: DXP (Daxia Point).
+- Transfer DXP antarmember.
+- Identifikasi penerima menggunakan User ID.
+- Tidak ada minimum transfer yang ditentukan client.
+- Riwayat transaksi tersedia bagi member dan admin.
+- Admin dapat melakukan Credit/Debit DXP.
+- Deposit dan DXP menjadi prioritas review awal.
+
+### Hasil pemeriksaan sistem existing
+
+- Primary key `users.id` menggunakan bigint unsigned auto increment.
+- Username memiliki unique constraint.
+- Belum tersedia kolom Public Member ID atau UUID pada tabel users.
+- Halaman profil member sudah tersedia.
+- Implementasi DXP saat ini terbatas pada demonstrasi poin non-moneter dengan akun dummy.
+
+### Usulan teknis
+
+- Mempertahankan primary key internal.
+- Mempertimbangkan Public Member ID sebagai identitas publik yang terpisah.
+- Menampilkan identitas publik pada halaman profil member.
+- Mempertahankan histori perubahan poin untuk kebutuhan audit.
+
+### Keputusan terbuka
+
+- Format Public Member ID.
+- Presisi nominal dan satuan terkecil DXP.
+- Batas saldo dan kebijakan transfer.
+- Mekanisme konfirmasi identitas penerima.
+- Kebijakan koreksi dan penyelesaian sengketa.
+- Verifikasi kepatuhan, pendanaan, serta kelayakan finansial.
+
+Seluruh kebutuhan baru dicatat sebagai requirement client dan belum merupakan persetujuan aktivasi transaksi finansial. Demonstrasi Phase 2 tetap terisolasi dari saldo member dan pembayaran sungguhan.
