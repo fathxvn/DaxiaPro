@@ -59,7 +59,7 @@ jobs:
           docker compose run --rm --no-deps \
             composer-dependencies
 
-            - name: PHP syntax check
+      - name: PHP syntax check
         run: |
           docker compose run --rm --no-deps app \
             sh -ec 'find app bootstrap config routes tests database \
@@ -99,7 +99,7 @@ jobs:
           echo "MySQL readiness check failed"
           exit 1
 
-            - name: Prepare MySQL database
+      - name: Prepare MySQL database
         run: |
           docker compose run --rm --no-deps \
             app php artisan migrate --force --no-interaction
