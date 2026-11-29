@@ -519,9 +519,28 @@ class DepositController extends Controller
         $totalAmount = (clone $query)->sum('amount');
 
         // Sorting
+        $allowedSorts = [
+            'create d_at',
+            'amount',
+            'status',
+        ];
+
         $sort = $request->get('sort', 'created_at');
-        // direction is only allowed to be 'asc' or 'desc', else default to 'desc'
-        $direction = in_array(strtolower($request->get('direction')), ['asc', 'desc']) ? $request->get('direction') : 'desc';
+
+        if (!is_string($sort) || !in_array($sort, $allowedSorts, true)) {
+            $sort = 'created_at';
+        }
+
+        $direction = $request->get('direction', 'desc');
+
+        $direction = is_string($direction)
+            ? strtolower($direction)
+            : 'desc';
+
+        if (!in_array($direction, ['asc', 'desc'], true)) {
+            $direction = 'desc';
+        }
+
         $query->orderBy($sort, $direction);
 
         $deposits = $query->paginate(getSetting('pagination', 15))->appends($request->all());
