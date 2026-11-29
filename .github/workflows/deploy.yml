@@ -1,0 +1,90 @@
+name: DaxiaPro FTPS Deployment
+
+on:
+  push:
+    branches:
+      - cd/ftps-deployment
+    paths:
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daxiapro-ftps-test
+  cancel-in-progress: false
+
+jobs:
+  connection-test:
+    name: FTPS Deployment Verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Test secure FTPS transfer
+        env:
+          FTPS_HOST: ${{ secrets.FTPS_HOST }}
+          FTPS_PORT: ${{ secrets.FTPS_PORT }}
+          FTPS_USERNAME: ${{ secrets.FTPS_USERNAME }}
+          FTPS_PASSWORD: ${{ secrets.FTPS_PASSWORD }}
+        run: |
+          python3 <<'PY'
+          import os
+          import ssl
+          import io
+          import uuid
+          import hashlib
+          from ftplib import FTP_TLS
+
+          host = os.environ["FTPS_HOST"]
+          port = int(os.environ["FTPS_PORT"])
+          username = os.environ["FTPS_USERNAME"]
+          password = os.environ["FTPS_PASSWORD"]
+
+          filename = f"github-deploy-test-{uuid.uuid4().hex}.txt"
+          payload = b"DaxiaPro GitHub Actions deployment test\n"
+          expected = hashlib.sha256(payload).hexdigest()
+
+          context = ssl.create_default_context()
+
+          with FTP_TLS(context=context, timeout=30) as ftp:
+              ftp.connect(host, port)
+              ftp.auth()
+              ftp.login(username, password)
+              ftp.prot_p()
+
+              print("PASS: Secure FTPS connection")
+
+              if ftp.pwd() != "/":
+                  raise RuntimeError("Unexpected FTP root directory")
+
+              print("PASS: FTP root verification")
+
+              ftp.storbinary(
+                  f"STOR {filename}",
+                  io.BytesIO(payload)
+              )
+
+              print("PASS: File uploaded")
+
+              downloaded = io.BytesIO()
+              ftp.retrbinary(
+                  f"RETR {filename}",
+                  downloaded.write
+              )
+
+              actual = hashlib.sha256(
+                  downloaded.getvalue()
+              ).hexdigest()
+
+              if actual != expected:
+                  raise RuntimeError("Checksum mismatch")
+
+              print("PASS: SHA256 integrity verification")
+
+              ftp.delete(filename)
+
+              print("PASS: Test file cleanup")
+              print("FTPS DEPLOYMENT VERIFICATION SUCCESSFUL")
+          PY
