@@ -6,9 +6,12 @@ use App\Http\Middleware\EnsurePointsDemoAvailable;
 use Illuminate\Support\Facades\Route;
 
 Route::name('dxp.')->middleware(EnsurePointsDemoAvailable::class)->group(function () {
-    Route::get('/user/dxp', [PointsDemoController::class, 'member'])
+    Route::prefix('user/dxp')->name('user.')
         ->middleware(['auth:web', 'otp.verified', 'user.status', AuthorizePointsDemo::class.':web'])
-        ->name('user.index');
+        ->group(function () {
+            Route::get('/', [PointsDemoController::class, 'member'])->name('index');
+            Route::match(['get', 'post'], '/p2p', [PointsDemoController::class, 'p2p'])->name('p2p');
+        });
 
     Route::prefix('admin/dxp')->name('operator.')
         ->middleware(['auth:admin', 'admin.otp.verified', AuthorizePointsDemo::class.':admin'])

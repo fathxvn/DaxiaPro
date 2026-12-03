@@ -24,6 +24,34 @@ class PointsDemoController extends Controller
         });
     }
 
+    public function p2p(Request $request)
+    {
+        $recipients = [
+            'DEMO-001' => 'Rani Demo',
+            'DEMO-002' => 'Bima Demo',
+        ];
+        $preview = null;
+
+        if ($request->isMethod('POST')) {
+            $preview = $request->validate([
+                'recipient_id' => ['bail', 'required', 'string', Rule::in(array_keys($recipients))],
+                'amount' => ['bail', 'required', 'integer', 'regex:/\A[1-9][0-9]*\z/', 'max:'.PointsDemo::MAX_BALANCE],
+            ], [
+                'recipient_id.*' => 'Gunakan User ID dummy yang tersedia di formulir.',
+                'amount.*' => 'Masukkan jumlah simulasi sebagai bilangan bulat antara 1 dan '.number_format(PointsDemo::MAX_BALANCE, 0, ',', '.').' DXP.',
+            ]);
+        }
+
+        return view('dxp.p2p', [
+            'recipients' => $recipients,
+            'preview' => $preview,
+            'history' => [
+                ['date' => '2026-11-29 10:30:00', 'recipient_id' => 'DEMO-001', 'delta' => -25],
+                ['date' => '2026-11-28 09:15:00', 'recipient_id' => 'DEMO-002', 'delta' => 40],
+            ],
+        ]);
+    }
+
     public function operator()
     {
         return DB::transaction(function () {

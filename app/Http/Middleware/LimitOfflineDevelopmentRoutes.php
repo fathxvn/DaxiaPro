@@ -41,6 +41,7 @@ class LimitOfflineDevelopmentRoutes
             'admin.account.profile',
             'admin.account.security',
             'dxp.user.index',
+            'dxp.user.p2p',
             'dxp.operator.index',
             'dxp.operator.adjust',
         ), 404);

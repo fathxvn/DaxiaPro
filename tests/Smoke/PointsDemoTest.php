@@ -78,6 +78,81 @@ class PointsDemoTest extends LocalMysqlTestCase
         $this->get(route('dxp.user.index'))->assertRedirect(route('user.login'));
     }
 
+    public function test_p2p_preview_identifies_only_fixed_recipients_and_never_posts_a_transfer(): void
+    {
+        [$member, $accountId] = $this->member();
+        [$otherMember, $otherAccountId] = $this->member();
+        $operator = $this->admin();
+        app(PointsDemoLedger::class)->adjust($operator->id, $accountId, (string) Str::uuid(), 35, 'scenario');
+        $legacy = $this->legacyState();
+        $accounts = DB::table('dxp_demo_accounts')->orderBy('id')->get()->toJson();
+        $entries = DB::table('dxp_demo_entries')->orderBy('id')->get()->toJson();
+        $url = route('dxp.user.p2p');
+        $this->actingAs($member, 'web')->withSession(['user_otp_verified' => true]);
+
+        $this->get(route('dxp.user.index'))->assertOk()->assertSee($url);
+        $this->get($url)->assertOk()->assertSee('User ID penerima')->assertSee('Contoh riwayat simulasi')
+            ->assertSee('Keluar')->assertSee('Masuk')->assertSee('-25 DXP')->assertSee('+40 DXP')
+            ->assertDontSee('Konfirmasi simulasi')->assertDontSee($otherMember->username);
+
+        $payload = ['recipient_id' => 'DEMO-002', 'amount' => '1234', 'account_id' => $otherAccountId];
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $this->post($url, $payload)->assertOk()->assertSee('Konfirmasi simulasi')
+                ->assertSee('Penerima')->assertSee('Bima Demo · DEMO-002')->assertSee('1.234 DXP');
+        }
+        $this->get($url)->assertOk()->assertDontSee('1.234 DXP')->assertSee('Contoh riwayat simulasi');
+
+        $this->from($url)->post($url, ['recipient_id' => (string) $otherMember->id, 'amount' => '1.5'])
+            ->assertRedirect($url)->assertSessionHasErrors(['recipient_id', 'amount']);
+        $this->get($url)->assertOk()->assertSee('role="alert"', false)
+            ->assertSee('Gunakan User ID dummy yang tersedia di formulir.')
+            ->assertSee('Masukkan jumlah simulasi sebagai bilangan bulat')
+            ->assertDontSee('Konfirmasi simulasi')->assertDontSee($otherMember->username);
+
+        $input = ['recipient_id' => 'DEMO-001', 'amount' => '10'];
+        foreach ([
+            ['recipient_id', 'DEMO-999'],
+            ['recipient_id', ['DEMO-001']],
+            ['recipient_id', $otherMember->username],
+            ['amount', true],
+            ['amount', 0],
+            ['amount', -1],
+            ['amount', 10001],
+            ['amount', '1e2'],
+        ] as [$field, $value]) {
+            $this->postJson($url, [...$input, $field => $value])->assertUnprocessable()->assertJsonValidationErrors($field);
+        }
+
+        $this->assertSame($accounts, DB::table('dxp_demo_accounts')->orderBy('id')->get()->toJson());
+        $this->assertSame($entries, DB::table('dxp_demo_entries')->orderBy('id')->get()->toJson());
+        $this->assertSame($legacy, $this->legacyState());
+    }
+
+    public function test_p2p_form_and_preview_require_the_existing_dummy_member_guard(): void
+    {
+        $url = route('dxp.user.p2p');
+        $payload = ['recipient_id' => 'DEMO-001', 'amount' => '10'];
+        config(['dxp.demo_enabled' => false]);
+        $this->get($url)->assertNotFound();
+        $this->postJson($url, $payload)->assertNotFound();
+
+        config(['dxp.demo_enabled' => true]);
+        $this->get($url)->assertRedirect(route('user.login'));
+        $this->postJson($url, $payload)->assertUnauthorized();
+        $this->actingAs($this->admin(), 'admin')->withSession(['admin_otp_verified' => true]);
+        $this->postJson($url, $payload)->assertUnauthorized();
+
+        [$member] = $this->member();
+        $this->actingAs($member, 'web')->get($url)->assertRedirect(route('user.login.otp'));
+        $this->withSession(['user_otp_verified' => true, 'admin_impersonation' => true]);
+        $this->get($url)->assertForbidden();
+        $this->postJson($url, $payload)->assertForbidden();
+
+        session()->forget('admin_impersonation');
+        [$nonDummy] = $this->member(dummy: false);
+        $this->actingAs($nonDummy, 'web')->postJson($url, $payload)->assertForbidden();
+    }
+
     public function test_operator_changes_audit_history_once_without_touching_legacy_balances(): void
     {
         [$member, $accountId] = $this->member();
