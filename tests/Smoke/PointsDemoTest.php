@@ -64,8 +64,11 @@ class PointsDemoTest extends LocalMysqlTestCase
         $this->postJson(route('user.login.otp.validate'), ['otp_code' => session('login_otp_code')])->assertOk();
 
         $this->get(route('dxp.user.index', ['account_id' => $otherAccountId]))
-            ->assertOk()->assertSee('0 DXP')->assertSee('Belum ada perubahan poin.')
-            ->assertDontSee('99 DXP')->assertDontSee('Koreksi demonstrasi');
+            ->assertOk()->assertSee('Saldo DXP')->assertSee('0 DXP')->assertSee('Belum ada perubahan poin.')
+            ->assertDontSee('99 DXP')->assertDontSee('Koreksi demonstrasi')->assertDontSee('ID operator');
+        $this->get(route('dxp.user.index', ['page' => 2, 'account_id' => $otherAccountId]))
+            ->assertOk()->assertSee('Tidak ada catatan pada halaman ini.')->assertSee('Sebelumnya')
+            ->assertDontSee('99 DXP');
 
         app(PointsDemoLedger::class)->adjust($operator->id, $accountId, (string) Str::uuid(), 15, 'scenario');
         $this->get(route('dxp.user.index', ['account_id' => $otherAccountId]))
@@ -115,6 +118,30 @@ class PointsDemoTest extends LocalMysqlTestCase
 
         $this->postJson(route('admin.logout'))->assertOk();
         $this->get(route('dxp.operator.index'))->assertRedirect(route('admin.login'));
+    }
+
+    public function test_operator_can_review_history_after_member_loses_adjustment_eligibility(): void
+    {
+        [$member, $accountId] = $this->member();
+        $operator = $this->admin();
+        app(PointsDemoLedger::class)->adjust($operator->id, $accountId, (string) Str::uuid(), 15, 'scenario');
+        $member->update(['status' => 'suspended']);
+
+        $this->actingAs($operator, 'admin')->withSession(['admin_otp_verified' => true]);
+        $this->get(route('dxp.operator.index'))->assertOk()
+            ->assertSee('Tidak ada akun dummy yang dapat disesuaikan.')
+            ->assertSee($member->username)->assertSee('+15 DXP')
+            ->assertDontSee('id="dxp-adjustment"', false);
+        $this->postJson(route('dxp.operator.adjust'), $this->adjustment($accountId))->assertNotFound();
+        $this->withSession(['admin_impersonation' => true])
+            ->getJson(route('dxp.operator.index'))->assertForbidden()->assertDontSee($member->username);
+        session()->forget('admin_impersonation');
+
+        $this->actingAs($member, 'web')->withSession(['user_otp_verified' => true])
+            ->getJson(route('dxp.user.index'))->assertForbidden()->assertDontSee('15 DXP');
+
+        $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 15]);
+        $this->assertSame(1, DB::table('dxp_demo_entries')->where('account_id', $accountId)->count());
     }
 
     public function test_demo_rejects_unenrolled_admins_non_dummy_identities_and_impersonation(): void

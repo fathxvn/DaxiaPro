@@ -1,7 +1,7 @@
 <section aria-labelledby="history-heading">
     <h2 id="history-heading">{{ $operatorView ? 'Riwayat audit' : 'Riwayat poin' }}</h2>
     @if ($entries->isEmpty())
-        <p class="muted">Belum ada perubahan poin.</p>
+        <p class="muted">{{ $entries->onFirstPage() ? 'Belum ada perubahan poin.' : 'Tidak ada catatan pada halaman ini.' }}</p>
     @else
         <div class="table-scroll">
             <table>
@@ -19,7 +19,7 @@
                         <tr>
                             <td>{{ $entry->created_at }}</td>
                             @if ($operatorView)
-                                <td>{{ $entry->username }}</td><td>{{ $entry->operator_admin_id }}</td>
+                                <td>{{ $entry->username ?: 'Akun #'.$entry->account_id }}</td><td>{{ $entry->operator_admin_id }}</td>
                             @endif
                             <td>{{ $entry->delta > 0 ? '+' : '' }}{{ number_format($entry->delta, 0, ',', '.') }} DXP</td>
                             <td>{{ number_format($entry->balance_after, 0, ',', '.') }} DXP</td>
@@ -29,15 +29,15 @@
                 </tbody>
             </table>
         </div>
-        @if ($entries->hasPages())
-            <nav class="navigation" aria-label="Halaman riwayat">
-                @if ($entries->previousPageUrl())
-                    <a href="{{ $entries->previousPageUrl() }}">Sebelumnya</a>
-                @endif
-                @if ($entries->nextPageUrl())
-                    <a href="{{ $entries->nextPageUrl() }}">Berikutnya</a>
-                @endif
-            </nav>
-        @endif
+    @endif
+    @if ($entries->hasPages())
+        <nav class="navigation" aria-label="Halaman riwayat">
+            @if ($entries->previousPageUrl())
+                <a href="{{ $entries->previousPageUrl() }}">Sebelumnya</a>
+            @endif
+            @if ($entries->nextPageUrl())
+                <a href="{{ $entries->nextPageUrl() }}">Berikutnya</a>
+            @endif
+        </nav>
     @endif
 </section>

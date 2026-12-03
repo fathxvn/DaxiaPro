@@ -28,8 +28,9 @@ class PointsDemoController extends Controller
         return DB::transaction(function () {
             $accounts = PointsDemo::members()->orderBy('users.username')->get();
             $entries = DB::table('dxp_demo_entries as entries')
-                ->joinSub(PointsDemo::members(), 'members', 'members.id', '=', 'entries.account_id')
-                ->select('entries.*', 'members.username')
+                ->join('dxp_demo_accounts as accounts', 'accounts.id', '=', 'entries.account_id')
+                ->join('users', 'users.id', '=', 'accounts.user_id')
+                ->select('entries.*', 'users.username')
                 ->orderByDesc('entries.id')
                 ->simplePaginate(15);
 

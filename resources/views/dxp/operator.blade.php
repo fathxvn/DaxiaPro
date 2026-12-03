@@ -17,7 +17,7 @@
             </ul>
         @endif
         @if ($accounts->isEmpty())
-            <p class="muted">Belum ada akun dummy yang terdaftar.</p>
+            <p class="muted">Tidak ada akun dummy yang dapat disesuaikan.</p>
         @else
             <form id="dxp-adjustment" method="post" action="{{ route('dxp.operator.adjust') }}">
                 @csrf
