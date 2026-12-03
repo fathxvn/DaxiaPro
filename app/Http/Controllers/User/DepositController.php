@@ -182,7 +182,7 @@ class DepositController extends Controller
     {
         $template = config('site.template');
         $page_title = __('New Deposit');
-        $payment_methods = PaymentMethod::where('status', 'enabled')->get();
+        $payment_methods = PaymentMethod::where('status', 'enabled')->where('class', 'manual')->where('pay', 'manual')->get();
 
         return view("templates.$template.blades.user.deposits.new", compact(
             'page_title',
@@ -213,9 +213,7 @@ class DepositController extends Controller
             ],
         ]);
 
-        $method = PaymentMethod::find($validated['payment_method_id']);
-        $payment_method = $method && in_array($method->pay, ['manual', 'nowpayments'], true)
-            ? DepositCheckout::method($method->id, $method->pay) : null;
+        $payment_method = DepositCheckout::manualMethod($validated['payment_method_id']);
         abort_unless($payment_method, 422, __('Payment method is not available.'));
 
         $request->session()->put(DepositCheckout::SESSION, [
@@ -242,7 +240,7 @@ class DepositController extends Controller
         $template = config('site.template');
         $page_title = __('Manual Payment');
         $id = $request->session()->get(DepositCheckout::SESSION.'.payment_method_id');
-        $payment_method = DepositCheckout::method($id, 'manual');
+        $payment_method = DepositCheckout::manualMethod($id);
         if (!$payment_method) {
             return redirect()->route('user.deposits.index')->with('error', __('This payment method is no longer available.'));
         }
@@ -272,7 +270,7 @@ class DepositController extends Controller
     public function manualPaymentValidate(Request $request)
     {
         $id = $request->session()->get(DepositCheckout::SESSION.'.payment_method_id');
-        $payment_method = DepositCheckout::method($id, 'manual');
+        $payment_method = DepositCheckout::manualMethod($id);
         abort_unless($payment_method, 422, __('Payment method is not available.'));
 
         $user_payment_details = DepositCheckout::selection($request, $payment_method);
@@ -333,9 +331,8 @@ class DepositController extends Controller
                 break;
         }
 
-        if ($structured_data) {
-            $structured_data = json_encode($structured_data);
-        }
+        $structured_data['base_currency'] = $user_payment_details['base_currency'];
+        $structured_data['method_version'] = $user_payment_details['method_version'];
 
 
 
@@ -353,7 +350,7 @@ class DepositController extends Controller
         $deposit->transaction_hash = $validated['transaction_hash'] ?? $transaction_reference;
         $deposit->expires_at = $user_payment_details['expires_at'];
         $deposit->currency = $user_payment_details['currency'];
-        $deposit->structured_data = $structured_data;
+        $deposit->structured_data = json_encode($structured_data, JSON_THROW_ON_ERROR);
         $deposit->auto_res_dump = null;
         $deposit->status = 'pending';
         $proofPath = $request->file('proof')->store(DepositProof::DIRECTORY, 'local');
@@ -453,16 +450,10 @@ class DepositController extends Controller
 
         $payment_method = $deposit->paymentMethod;
         $instructions = json_decode($deposit->structured_data, true);
-        if (!$payment_method || !in_array($pay, ['manual', 'nowpayments'], true)
-            || !DepositCheckout::method($payment_method->id, $pay)
+        if (!$payment_method || $pay !== 'manual' || !DepositCheckout::manualMethod($payment_method->id)
             || !is_array($instructions)
-            || ($pay === 'nowpayments' && (!is_string($instructions['wallet_address'] ?? null)
-                || trim($instructions['wallet_address']) === ''
-                || ($instructions['currency'] ?? null) !== $deposit->currency))
             || $deposit->status !== 'pending' || $deposit->expires_at <= now()->timestamp
             || !DepositCheckout::currency($deposit->currency)
-            || ($pay === 'nowpayments' && !in_array($deposit->currency,
-                array_column(DepositCheckout::enabledGatewayCurrencies($payment_method), 'code'), true))
             || !DepositCheckout::number($deposit->getRawOriginal('amount'))
             || !DepositCheckout::number($deposit->getRawOriginal('converted_amount'))
             || !DepositCheckout::number($deposit->getRawOriginal('total_amount'))

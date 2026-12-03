@@ -32,8 +32,18 @@ class UpdateExpiredDepositDeposit extends Command
             ->get();
 
         foreach ($deposits as $deposit) {
+            $expiresAt = filter_var($deposit->getRawOriginal('expires_at'), FILTER_VALIDATE_INT);
+            if ($expiresAt === false || $expiresAt <= 0 || $expiresAt > now()->timestamp) {
+                continue;
+            }
+
+            $expired = Deposit::query()->whereKey($deposit->id)->where('status', 'pending')
+                ->where('expires_at', $deposit->getRawOriginal('expires_at'))->update(['status' => 'failed']);
+            if (!$expired) {
+                continue;
+            }
+
             $deposit->status = 'failed';
-            $deposit->save();
 
             // Record notification
             $title = 'Deposit Failed';

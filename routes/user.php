@@ -86,8 +86,8 @@ Route::prefix('user')->middleware(['auth', 'otp.verified', 'user.status', 'user.
         // Third Party payments
         Route::prefix('new')->name('new.')->group(function () {
             // Nowpayments
-            Route::get('/nowpayments', [NowpaymentController::class, 'index'])->name('nowpayments');
-            Route::post('/nowpayments', [NowpaymentController::class, 'nowpaymentsValidate'])->name('nowpayments-validate');
+            Route::get('/nowpayments', [NowpaymentController::class, 'onHold'])->name('nowpayments');
+            Route::post('/nowpayments', [NowpaymentController::class, 'onHold'])->name('nowpayments-validate');
         });
     });
 

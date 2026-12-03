@@ -3,7 +3,6 @@
 namespace App\Support;
 
 use App\Models\PaymentMethod;
-use Brick\Math\BigDecimal;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
@@ -15,12 +14,6 @@ final class DepositCheckout
     {
         return is_numeric($value) && is_finite((float) $value)
             && ($allowZero ? (float) $value >= 0 : (float) $value > 0);
-    }
-
-    public static function sameAmount(mixed $left, mixed $right): bool
-    {
-        return self::number($left) && self::number($right)
-            && BigDecimal::of(trim((string) $left))->isEqualTo(trim((string) $right));
     }
 
     public static function currency(mixed $value): bool
@@ -48,14 +41,14 @@ final class DepositCheckout
         return now()->addHours($hours)->timestamp;
     }
 
-    public static function method(mixed $id, string $pay): ?PaymentMethod
+    public static function manualMethod(mixed $id): ?PaymentMethod
     {
         if (filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
             return null;
         }
 
-        return PaymentMethod::query()->whereKey($id)->where('status', 'enabled')->where('pay', $pay)
-            ->where('class', $pay === 'manual' ? 'manual' : 'automatic')->first();
+        return PaymentMethod::query()->whereKey($id)->where('status', 'enabled')->where('pay', 'manual')
+            ->where('class', 'manual')->first();
     }
 
     public static function selection(Request $request, PaymentMethod $method): array
@@ -73,18 +66,6 @@ final class DepositCheckout
         }
 
         return $selection;
-    }
-
-    public static function enabledGatewayCurrencies(PaymentMethod $method): array
-    {
-        $currencies = json_decode($method->payment_information, true);
-        if (!is_array($currencies)) {
-            return [];
-        }
-
-        return array_filter($currencies, static fn ($currency) => is_array($currency)
-            && ($currency['status'] ?? null) === 'enabled'
-            && self::currency($currency['code'] ?? null));
     }
 
     public static function methodVersion(PaymentMethod $method): string

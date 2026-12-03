@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\Deposit;
+use App\Services\DepositApproval;
 use App\Support\DepositProof;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -288,88 +289,23 @@ class DepositController extends Controller
         return DepositProof::response(Deposit::findOrFail($id)->payment_proof);
     }
 
-    public function update(Request $request, $id)
+    public function update(Request $request, int $id, DepositApproval $approval)
     {
-        $request->validate([
-            'status' => 'required|in:pending,partial_payment,completed,failed'
-        ]);
+        $data = $request->validate(['status' => 'required|in:completed,failed']);
+        $admin = $request->user('admin');
+        abort_unless($admin && !$request->session()->has('admin_impersonation'), 403);
 
-
-
-        $deposit = Deposit::findOrFail($id);
-
-        // guard rails
-        $allowed = ['pending', 'partial_payment', 'failed'];
-        if (!in_array($deposit->status, $allowed)) {
-            return response()->json(['status' => 'error', 'message' => __('Deposit Already processed')], 400);
-        }
-
-        // current status cannot be same as old status
-        if ($deposit->status === $request->status) {
-            return response()->json(['status' => 'error', 'message' => __('Deposit status cannot be same as old status')], 400);
-        }
-
-        $status = $request->status;
-        if ($status === 'completed') {
-            $user = $deposit->user;
-
-            // Record deposit update
-            $deposit->status = 'completed';
-            $deposit->save();
-
-            // Credit user balance
-            $user->refresh();
-            $new_balance = $user->balance + $deposit->amount;
-            $user->balance = $new_balance;
-            $user->save();
-
-            // Record transaction
-            $reference = \Str::random(12);
-            $description = "Deposit via " . $deposit->paymentMethod->name;
-            recordTransaction($user, $deposit->amount, getSetting('currency'), $deposit->converted_amount, $deposit->currency, $deposit->exchange_rate, 'credit', $deposit->status, $reference, $description, $new_balance);
-
-            // send deposit email
-            $custom_subject = "Deposit Completed";
-            $custom_message = "Deposit has been completed find the details below.";
-            sendDepositEmail($custom_subject, $custom_message, $deposit);
-
-            // Record notification
-            $title = "Deposit Completed";
-            $body = "Deposit via Nowpayments.io has been completed";
-            recordNotificationMessage($user, $title, $body);
-
-            return response()->json(['status' => 'success', 'message' => __('Payment processed successfully')], 200);
-        }
-
-
-
-        $deposit->status = $request->status;
-        $deposit->save();
-
-        // send deposit email
-        $custom_subject = "Deposit " . ucfirst($request->status);
-        $custom_message = "Deposit has been " . $request->status . " find the details below.";
-        sendDepositEmail($custom_subject, $custom_message, $deposit);
-
-        // Record notification
-        $title = "Deposit " . ucfirst($request->status);
-        $body = "Deposit via Nowpayments.io has been " . $request->status;
-        recordNotificationMessage($deposit->user, $title, $body);
+        $approval->update($id, $data['status'], $admin);
 
         return response()->json([
+            'status' => 'success',
             'success' => true,
-            'message' => __('Deposit status updated successfully.')
+            'message' => __('Deposit status updated successfully.'),
         ]);
     }
 
-    public function delete($id)
+    public function delete()
     {
-        $deposit = Deposit::findOrFail($id);
-        $deposit->delete();
-
-        return response()->json([
-            'success' => true,
-            'message' => __('Deposit deleted successfully.')
-        ]);
+        abort(409, __('Deposit history is retained.'));
     }
 }

@@ -68,7 +68,7 @@ Route::middleware(['auth:admin', 'admin.otp.verified', 'sandbox'])->group(functi
         Route::get('/', [UserController::class, 'index'])->name('index');
         Route::post('/bulk-action', [UserController::class, 'bulkAction'])->name('bulk-action');
         Route::get('/view/{id}', [UserController::class, 'detail'])->name('detail');
-        Route::post('/credit-debit/{id}', [UserController::class, 'creditDebit'])->name('credit-debit')->withoutMiddleware('sandbox');
+        Route::post('/credit-debit/{id}', [UserController::class, 'creditDebit'])->name('credit-debit');
         Route::post('/login-as/{id}', [UserController::class, 'loginAs'])->name('login-as')->withoutMiddleware('sandbox');
         Route::post('/send-email/{id}', [UserController::class, 'sendEmail'])->name('send-email');
         Route::get('/bulk-email', [UserController::class, 'bulkEmail'])->name('bulk-email');
@@ -99,7 +99,7 @@ Route::middleware(['auth:admin', 'admin.otp.verified', 'sandbox'])->group(functi
         Route::get('/', [DepositController::class, 'index'])->name('index');
         Route::get('view/{id}', [DepositController::class, 'viewDeposit'])->name('view');
         Route::get('proof/{id}', [DepositController::class, 'proof'])->name('proof');
-        Route::post('edit/{id}', [DepositController::class, 'update'])->name('update')->withoutMiddleware('sandbox');
+        Route::post('edit/{id}', [DepositController::class, 'update'])->name('update');
         Route::post('delete/{id}', [DepositController::class, 'delete'])->name('delete');
     });
 

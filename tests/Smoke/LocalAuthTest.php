@@ -94,7 +94,7 @@ class LocalAuthTest extends LocalMysqlTestCase
     public function test_offline_routes_stop_before_dispatching_workers_or_payments(): void
     {
         Artisan::shouldReceive('call')->never();
-        $this->mock(NowpaymentController::class)->shouldReceive('nowpaymentIpnHandler')->never();
+        $this->mock(NowpaymentController::class)->shouldReceive('onHold')->never();
         Http::fake([]);
 
         $this->get('/')->assertOk()->assertSee('Market data is temporarily unavailable.');

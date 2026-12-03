@@ -489,15 +489,6 @@
                                     '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>',
                             ],
                             [
-                                'name' => 'Credit/Debit',
-                                'type' => 'modal',
-                                'modal_id' => 'credit_debit_user_modal',
-                                'show' => true,
-                                'color' => 'bg-blue-500/10 text-blue-400 border-blue-500/20 hover:bg-blue-500/20',
-                                'icon' =>
-                                    '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>',
-                            ],
-                            [
                                 'name' => 'Login As User',
                                 'type' => 'modal',
                                 'action' => 'login_as',
@@ -1015,129 +1006,6 @@
             </div>
         </div>
 
-        {{-- Credit/Debit User Modal --}}
-        <div id="credit_debit_user_modal" class="fixed inset-0 z-[110] hidden">
-            <div class="absolute inset-0 bg-black/60 backdrop-blur-sm modal-close"></div>
-            <div class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-md p-6">
-                <div
-                    class="bg-secondary border border-white/10 rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-300">
-                    <div class="p-6 border-b border-white/5 bg-white/[0.02] flex items-center justify-between">
-                        <h3 class="text-xl font-bold text-white flex items-center gap-3">
-                            <div
-                                class="w-10 h-10 rounded-xl bg-blue-500/20 flex items-center justify-center text-blue-400">
-                                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                        d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z">
-                                    </path>
-                                </svg>
-                            </div>
-                            {{ __('Adjust User Balance') }}
-                        </h3>
-                        <button type="button"
-                            class="text-text-secondary hover:text-white transition-colors modal-close cursor-pointer">
-                            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                    d="M6 18L18 6M6 6l12 12"></path>
-                            </svg>
-                        </button>
-                    </div>
-
-                    <form id="credit-debit-form" class="p-6 space-y-6">
-                        @csrf
-                        {{-- Select Type --}}
-                        <div class="space-y-2">
-                            <label
-                                class="text-xs font-bold text-text-secondary uppercase tracking-widest">{{ __('Adjustment Type') }}</label>
-                            <div class="grid grid-cols-2 gap-4">
-                                <label
-                                    class="relative flex items-center justify-center p-4 rounded-xl border border-white/10 bg-white/5 cursor-pointer hover:bg-white/10 transition-all group has-[:checked]:border-blue-500/50 has-[:checked]:bg-blue-500/10">
-                                    <input type="radio" name="type" value="credit" class="hidden peer" checked>
-                                    <div class="flex flex-col items-center gap-2">
-                                        <svg class="w-6 h-6 text-emerald-400" fill="none" stroke="currentColor"
-                                            viewBox="0 0 24 24">
-                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                                d="M12 6v6m0 0v6m0-6h6m-6 0H6"></path>
-                                        </svg>
-                                        <span
-                                            class="text-xs font-bold text-white uppercase tracking-widest">{{ __('Credit') }}</span>
-                                    </div>
-                                    <div
-                                        class="absolute top-2 right-2 opacity-0 peer-checked:opacity-100 transition-opacity">
-                                        <div class="w-4 h-4 rounded-full bg-blue-500 flex items-center justify-center">
-                                            <svg class="w-3 h-3 text-white" fill="none" stroke="currentColor"
-                                                viewBox="0 0 24 24">
-                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"
-                                                    d="M5 13l4 4L19 7"></path>
-                                            </svg>
-                                        </div>
-                                    </div>
-                                </label>
-                                <label
-                                    class="relative flex items-center justify-center p-4 rounded-xl border border-white/10 bg-white/5 cursor-pointer hover:bg-white/10 transition-all group has-[:checked]:border-blue-500/50 has-[:checked]:bg-blue-500/10">
-                                    <input type="radio" name="type" value="debit" class="hidden peer">
-                                    <div class="flex flex-col items-center gap-2">
-                                        <svg class="w-6 h-6 text-red-400" fill="none" stroke="currentColor"
-                                            viewBox="0 0 24 24">
-                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                                d="M20 12H4"></path>
-                                        </svg>
-                                        <span
-                                            class="text-xs font-bold text-white uppercase tracking-widest">{{ __('Debit') }}</span>
-                                    </div>
-                                    <div
-                                        class="absolute top-2 right-2 opacity-0 peer-checked:opacity-100 transition-opacity">
-                                        <div class="w-4 h-4 rounded-full bg-blue-500 flex items-center justify-center">
-                                            <svg class="w-3 h-3 text-white" fill="none" stroke="currentColor"
-                                                viewBox="0 0 24 24">
-                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"
-                                                    d="M5 13l4 4L19 7"></path>
-                                            </svg>
-                                        </div>
-                                    </div>
-                                </label>
-                            </div>
-                        </div>
-
-                        {{-- Amount Input --}}
-                        <div class="space-y-2">
-                            <label
-                                class="text-xs font-bold text-text-secondary uppercase tracking-widest">{{ __('Amount') }}</label>
-                            <div class="relative">
-                                <div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                                    <span
-                                        class="text-text-secondary font-bold">{{ getSetting('currency_symbol', '$') }}</span>
-                                </div>
-                                <input type="number" name="amount" step="any" required
-                                    class="w-full bg-[#1e293b] border border-white/10 rounded-xl py-3 pl-8 pr-4 text-white text-base font-bold focus:ring-1 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all placeholder:text-text-secondary/30"
-                                    placeholder="0.00">
-                            </div>
-                        </div>
-
-                        {{-- Description --}}
-                        <div class="space-y-2">
-                            <label
-                                class="text-xs font-bold text-text-secondary uppercase tracking-widest">{{ __('Description (Optional)') }}</label>
-                            <textarea name="description" rows="3"
-                                class="w-full bg-[#1e293b] border border-white/10 rounded-xl p-4 text-white text-base font-medium focus:ring-1 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all placeholder:text-text-secondary/30"
-                                placeholder="{{ __('Reason for this adjustment...') }}"></textarea>
-                        </div>
-
-                        {{-- Action Buttons --}}
-                        <div class="flex gap-4 pt-4">
-                            <button type="button"
-                                class="flex-1 py-4 rounded-xl border border-white/10 text-white font-bold hover:bg-white/5 transition-all modal-close cursor-pointer">
-                                {{ __('Cancel') }}
-                            </button>
-                            <button type="submit"
-                                class="flex-1 py-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black shadow-lg shadow-blue-500/20 transition-all cursor-pointer">
-                                {{ __('Update Balance') }}
-                            </button>
-                        </div>
-                    </form>
-                </div>
-            </div>
-        </div>
-
         {{-- Send Email Modal (Full Page) --}}
         <div id="send_email_modal" class="fixed inset-0 z-[200] hidden flex-col bg-[#0B0F1A] overflow-hidden"
             style="background-color: #0B0F1A !important; opacity: 1 !important;">
@@ -1523,7 +1391,6 @@
 
                 $(document).on('click', '.modal-close', function() {
                     $('#confirm-modal').addClass('hidden').removeClass('flex');
-                    $('#credit_debit_user_modal').addClass('hidden').removeClass('flex');
                 });
 
                 $('#confirm-action-btn').on('click', function() {
@@ -1580,39 +1447,6 @@
                     });
                 });
 
-                $('#credit-debit-form').on('submit', function(e) {
-                    e.preventDefault();
-                    const formData = $(this).serialize();
-
-                    $('#loading-spinner').removeClass('hidden').addClass('flex');
-                    $('#credit_debit_user_modal').addClass('hidden').removeClass('flex');
-
-                    $.ajax({
-                        url: "{{ route('admin.users.credit-debit', $user->id) }}",
-                        type: 'POST',
-                        data: formData,
-                        success: function(response) {
-                            if (response.success || response.status === 'success') {
-                                updateDetailContent();
-                                toastNotification(response.message, 'success');
-                                $('#credit-debit-form')[0].reset();
-                            } else {
-                                toastNotification(response.message ||
-                                    '{{ __('An error occurred.') }}',
-                                    'error');
-                            }
-                        },
-                        error: function(xhr) {
-                            const error = xhr.responseJSON ? xhr.responseJSON.message :
-                                "{{ __('An error occurred while processing the request.') }}";
-                            toastNotification(error, 'error');
-                        },
-                        complete: function() {
-                            $('#loading-spinner').addClass('hidden').removeClass('flex');
-                        }
-                    });
-                });
-
                 $('#send-email-form').on('submit', function(e) {
                     e.preventDefault();
                     const formData = $(this).serialize();
@@ -1659,7 +1493,6 @@
 
                 $(document).on('click', '.modal-close', function() {
                     $('#confirm-modal').addClass('hidden').removeClass('flex');
-                    $('#credit_debit_user_modal').addClass('hidden').removeClass('flex');
                     $('#send_email_modal').addClass('hidden').removeClass('flex');
                     $('#trading_modules_modal').addClass('hidden').removeClass('flex');
                 });

@@ -3,23 +3,19 @@
 namespace Tests\Feature;
 
 use App\Console\Commands\UpdateExpiredDepositDeposit;
-use App\Http\Controllers\Admin\DepositController;
-use App\Http\Controllers\Admin\TransactionController;
+use App\Models\Admin;
 use App\Models\Deposit;
 use App\Models\PaymentMethod;
 use App\Models\Transaction;
 use App\Models\User;
-use Illuminate\Database\QueryException;
+use App\Support\DepositCheckout;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
-/**
- * F2 characterization of existing writes. When completion becomes atomic,
- * replace the observed failure outcomes with the intended invariants.
- */
 class DepositConsistencyTest extends TestCase
 {
     use RefreshDatabase;
@@ -30,159 +26,214 @@ class DepositConsistencyTest extends TestCase
 
         $this->assertSame(':memory:', DB::connection()->getDatabaseName());
         Http::preventStrayRequests();
-        updateSetting('decimal_places', 2);
-        updateSetting('currency', 'USD');
-        updateSetting('email_notification', ['notifications' => [
-            'deposit' => ['status' => 'disabled'],
-            'transaction' => ['status' => 'disabled'],
-        ]]);
+        Http::fake([]);
+        Storage::fake('local')->put('deposit-proofs/accounting.png', UploadedFile::fake()->image('proof.png')->getContent());
+        foreach (['decimal_places' => 2, 'currency' => 'USD', 'login_otp' => 'enabled',
+            'email_notification' => ['notifications' => [
+                'deposit' => ['status' => 'disabled'],
+                'transaction' => ['status' => 'disabled'],
+            ]],
+        ] as $key => $value) {
+            updateSetting($key, $value);
+        }
         $this->app->forgetInstance('website_settings');
     }
 
-    public function test_transaction_insert_failure_leaves_completed_deposit_and_credited_balance(): void
+    public function test_failed_posting_rolls_back_balance_status_and_history_then_retry_posts_once(): void
     {
         $deposit = $this->fixture();
+        $this->signInAdmin();
         DB::unprepared("CREATE TEMP TRIGGER fail_fixture_posting BEFORE INSERT ON transactions
             BEGIN SELECT RAISE(ABORT, 'fixture ledger write failure'); END");
 
         try {
-            $this->approve($deposit);
-            $this->fail('Expected simulated posting failure.');
-        } catch (QueryException $exception) {
-            $this->assertStringContainsString('fixture ledger write failure', $exception->getMessage());
+            $this->approve($deposit)->assertServerError();
+            $this->assertPending($deposit);
         } finally {
             DB::unprepared('DROP TRIGGER fail_fixture_posting');
         }
 
+        $this->approve($deposit)->assertOk();
+        $this->approve($deposit)->assertConflict();
         $this->assertSame('completed', $deposit->refresh()->status);
-        $this->assertEquals(15, $deposit->user->balance);
-        $this->assertDatabaseCount('transactions', 0);
-        $this->assertSame(400, $this->approve($deposit));
+        $this->assertSame('15.30', $deposit->user->getRawOriginal('balance'));
+        $this->assertDatabaseCount('transactions', 1);
+        $this->assertDatabaseHas('transactions', [
+            'reference' => 'deposit:'.$deposit->id, 'amount' => '10.20', 'new_balance' => '15.30',
+        ]);
     }
 
-    public function test_interleaved_admin_approvals_can_both_post_from_the_same_pending_state(): void
+    public function test_expiry_and_ambiguous_evidence_cannot_credit_or_reopen_deposits(): void
     {
         $deposit = $this->fixture();
-        $overlapRan = false;
-        $nestedResult = null;
+        $this->signInAdmin();
+        $snapshot = $deposit->structured_data;
 
-        Deposit::updating(function (Deposit $current) use ($deposit, &$overlapRan, &$nestedResult): void {
-            if (!$overlapRan && $current->id === $deposit->id) {
-                $overlapRan = true;
-                $nestedResult = $this->approve($deposit);
-            }
-        });
+        foreach ([
+            ['structured_data' => '{}'],
+            ['payment_proof' => 'deposit-proofs/missing.png'],
+            ['total_amount' => '1'],
+            ['transaction_hash' => null],
+            ['auto_res_dump' => '{}'],
+            ['expires_at' => now()->timestamp],
+            ['status' => 'partial_payment'],
+        ] as $invalid) {
+            $original = array_intersect_key($deposit->getAttributes(), $invalid);
+            $deposit->update($invalid);
+            $expectedStatus = $deposit->status;
+            $this->approve($deposit)->assertConflict();
+            $this->assertSame($expectedStatus, $deposit->refresh()->status);
+            $this->assertSame('5.10', $deposit->user->getRawOriginal('balance'));
+            $this->assertDatabaseCount('transactions', 0);
+            $deposit->update($original);
+        }
 
-        $this->assertSame(200, $this->approve($deposit));
-        $this->assertSame(200, $nestedResult);
-        $this->assertEquals(25, $deposit->refresh()->user->balance);
-        $this->assertDatabaseCount('transactions', 2);
-    }
-
-    public function test_expiry_can_overwrite_an_interleaved_completion(): void
-    {
-        $deposit = $this->fixture();
         $deposit->update(['expires_at' => now()->subMinute()->timestamp]);
-        $approval = null;
-        Deposit::updating(function (Deposit $current) use ($deposit, &$approval): void {
-            if ($current->id === $deposit->id && $current->status === 'failed') {
-                $approval = $this->approve($deposit);
-            }
-        });
-
+        $this->approve($deposit)->assertConflict();
+        $this->assertPending($deposit);
         $this->assertSame(0, app(UpdateExpiredDepositDeposit::class)->handle());
-
-        $this->assertSame(200, $approval);
+        $this->approve($deposit)->assertConflict();
         $this->assertSame('failed', $deposit->refresh()->status);
-        $this->assertEquals(15, $deposit->user->balance);
-        $this->assertDatabaseCount('transactions', 1);
+        $this->assertSame($snapshot, $deposit->structured_data);
+        $this->assertSame('5.10', $deposit->user->getRawOriginal('balance'));
+        $this->assertDatabaseCount('transactions', 0);
     }
 
-    public function test_gateway_retries_are_ignored_after_a_dummy_completion_has_been_saved(): void
+    public function test_duplicate_evidence_and_sandbox_approvals_are_blocked(): void
     {
         $deposit = $this->fixture();
-        $callback = $this->dummyCallback($deposit);
-        $callback();
-        $callback();
+        $deposit->replicate()->fill(['transaction_reference' => 'another-dummy-posting'])->save();
+        $this->signInAdmin();
+        $this->approve($deposit)->assertConflict();
+        $this->assertPending($deposit);
 
-        $this->assertDatabaseCount('transactions', 1);
+        config(['app.env' => 'sandbox']);
+        $this->approve($deposit)->assertBadRequest();
+        $this->assertPending($deposit);
+    }
+
+    public function test_expiry_job_leaves_completed_deposits_and_postings_intact(): void
+    {
+        $deposit = $this->fixture();
+        $this->signInAdmin();
+        $this->approve($deposit)->assertOk();
+
+        $this->travel(2)->hours();
+        $this->assertSame(0, app(UpdateExpiredDepositDeposit::class)->handle());
         $this->assertSame('completed', $deposit->refresh()->status);
-        $this->assertEquals(15, $deposit->user->balance);
-        Http::assertSentCount(1);
+        $this->assertDatabaseCount('transactions', 1);
     }
 
-    public function test_interleaved_delivery_of_one_gateway_event_can_post_twice(): void
+    public function test_guest_member_impersonation_inactive_admin_and_missing_otp_cannot_write(): void
     {
         $deposit = $this->fixture();
-        $callback = $this->dummyCallback($deposit);
-        $overlapRan = false;
+        $delete = route('admin.deposits.delete', $deposit->id);
+        $this->approve($deposit)->assertUnauthorized();
+        $this->postJson($delete)->assertUnauthorized();
+        $this->postJson(route('admin.transactions.delete', 1))->assertUnauthorized();
+        $this->postJson(route('admin.transactions.bulk-delete'), ['ids' => [1]])->assertUnauthorized();
 
-        Deposit::updating(function (Deposit $current) use ($deposit, $callback, &$overlapRan): void {
-            if (!$overlapRan && $current->id === $deposit->id) {
-                $overlapRan = true;
-                $callback();
-            }
-        });
+        $this->actingAs($deposit->user, 'web');
+        $this->approve($deposit)->assertUnauthorized();
+        $this->postJson($delete)->assertUnauthorized();
+        $this->postJson(route('admin.transactions.delete', 1))->assertUnauthorized();
+        $this->postJson(route('admin.transactions.bulk-delete'), ['ids' => [1]])->assertUnauthorized();
 
-        $callback();
+        $admin = $this->admin();
+        $this->actingAs($admin, 'admin')->withSession(['admin_login_otp_code' => 'fixture']);
+        $this->approve($deposit)->assertForbidden();
+        $this->postJson($delete)->assertForbidden();
+        $this->withSession(['admin_otp_verified' => true, 'admin_impersonation' => true]);
+        $this->approve($deposit)->assertForbidden();
+        $this->app['session']->forget('admin_impersonation');
+        $admin->update(['status' => 'inactive']);
+        $this->approve($deposit)->assertForbidden();
 
-        $this->assertTrue($overlapRan);
-        $this->assertDatabaseCount('transactions', 2);
-        $this->assertEquals(25, $deposit->refresh()->user->balance);
-        Http::assertSentCount(2);
+        $this->assertPending($deposit);
     }
 
-    public function test_deleting_legacy_history_can_leave_a_balance_without_its_posting(): void
+    public function test_direct_and_cascading_history_deletion_are_blocked(): void
     {
         $deposit = $this->fixture();
-        $this->assertSame(200, $this->approve($deposit));
+        $this->signInAdmin();
+        $this->approve($deposit)->assertOk();
         $transaction = Transaction::sole();
 
-        app(DepositController::class)->delete($deposit->id);
-        app(TransactionController::class)->delete($transaction->id);
+        $this->postJson(route('admin.transactions.delete', $transaction))->assertConflict();
+        $this->postJson(route('admin.transactions.bulk-delete'), ['ids' => [$transaction->id]])->assertConflict();
+        $this->postJson(route('admin.deposits.delete', $deposit))->assertConflict();
+        $this->postJson(route('admin.users.bulk-action'), ['action' => 'delete', 'ids' => [$deposit->user_id]])
+            ->assertConflict();
+        $this->postJson(route('admin.settings.deposit.delete', $deposit->payment_method_id))->assertConflict();
+        $this->postJson(route('admin.users.credit-debit', $deposit->user_id), ['type' => 'credit', 'amount' => 1])
+            ->assertConflict();
 
-        $this->assertDatabaseCount('deposits', 0);
-        $this->assertDatabaseCount('transactions', 0);
-        $this->assertEquals(15, $deposit->user()->firstOrFail()->balance);
+        $this->assertSame('completed', $deposit->refresh()->status);
+        $this->assertSame('15.30', $deposit->user->getRawOriginal('balance'));
+        $this->assertDatabaseHas('transactions', ['id' => $transaction->id, 'reference' => $transaction->reference]);
+        $this->getJson(route('admin.deposits.view', $deposit))->assertOk();
+        $this->getJson(route('admin.transactions.index'))->assertOk();
     }
 
-    private function dummyCallback(Deposit $deposit): \Closure
+    public function test_repeated_callbacks_and_admin_approval_leave_automatic_deposits_on_hold(): void
     {
-        config(['app.offline_development' => false]);
-        $secret = 'dummy-only-callback-fixture';
-        config(['site.nowpayment_secret_key' => encrypt($secret)]);
-        Http::fake(['*' => Http::response(['payin_hash' => 'dummy-payment-hash'])]);
-        $payload = ['order_id' => $deposit->transaction_reference, 'payment_id' => 'fixture-payment',
-            'payment_status' => 'finished'];
-        $signature = hash_hmac('sha512', json_encode($payload, JSON_UNESCAPED_SLASHES), $secret);
+        $deposit = $this->fixture();
+        $deposit->paymentMethod->update(['class' => 'automatic', 'pay' => 'nowpayments']);
         $url = route('api.v1.webhooks.nowpayments.deposit', $deposit->transaction_reference);
 
-        return fn () => $this->postJson($url, $payload, ['x-nowpayments-sig' => $signature])->assertOk();
+        $this->postJson($url, ['payment_status' => 'finished'])->assertServiceUnavailable();
+        $this->postJson($url, ['payment_status' => 'finished'])->assertServiceUnavailable();
+        $this->signInAdmin();
+        $this->approve($deposit)->assertConflict();
+
+        Http::assertNothingSent();
+        $this->assertPending($deposit);
     }
 
-    private function approve(Deposit $deposit): int
+    private function assertPending(Deposit $deposit): void
     {
-        $request = Request::create('/fixture-approval', 'POST', ['status' => 'completed']);
+        $this->assertSame('pending', $deposit->refresh()->status);
+        $this->assertSame('5.10', $deposit->user->getRawOriginal('balance'));
+        $this->assertDatabaseCount('transactions', 0);
+    }
 
-        return app(DepositController::class)->update($request, $deposit->id)->getStatusCode();
+    private function approve(Deposit $deposit)
+    {
+        return $this->postJson(route('admin.deposits.update', $deposit), ['status' => 'completed']);
+    }
+
+    private function signInAdmin(): void
+    {
+        $this->actingAs($this->admin(), 'admin')->withSession(['admin_otp_verified' => true]);
+    }
+
+    private function admin(): Admin
+    {
+        return Admin::create([
+            'name' => 'Dummy Admin', 'username' => 'approval_admin', 'email' => 'approval-admin@example.test',
+            'status' => 'active', 'password' => 'fixture-password',
+        ]);
     }
 
     private function fixture(): Deposit
     {
         $member = User::create([
             'first_name' => 'Dummy', 'last_name' => 'Member', 'username' => 'posting_fixture',
-            'email' => 'posting@example.test', 'password' => 'dummy-password', 'balance' => 5,
+            'email' => 'posting@example.test', 'password' => 'dummy-password', 'balance' => '5.10',
         ]);
         $method = PaymentMethod::create([
             'name' => 'Dummy method', 'logo' => 'dummy.png', 'type' => 'crypto',
-            'class' => 'manual', 'pay' => 'manual', 'payment_information' => '{}', 'status' => 'disabled',
+            'class' => 'manual', 'pay' => 'manual', 'payment_information' => '{}', 'status' => 'enabled',
         ]);
 
         return Deposit::create([
-            'user_id' => $member->id, 'payment_method_id' => $method->id, 'amount' => 10,
-            'converted_amount' => 10, 'fee_percent' => 0, 'fee_amount' => 0, 'total_amount' => 10,
+            'user_id' => $member->id, 'payment_method_id' => $method->id, 'amount' => '10.20',
+            'converted_amount' => '10.20', 'fee_percent' => 0, 'fee_amount' => 0, 'total_amount' => '10.20',
             'exchange_rate' => 1, 'transaction_reference' => 'dummy-posting', 'currency' => 'USD',
-            'expires_at' => now()->addHour()->timestamp, 'structured_data' => '{}', 'status' => 'pending',
+            'transaction_hash' => 'dummy-hash', 'payment_proof' => 'deposit-proofs/accounting.png',
+            'expires_at' => now()->addHour()->timestamp, 'structured_data' => json_encode([
+                'currency' => 'USD', 'base_currency' => 'USD', 'method_version' => DepositCheckout::methodVersion($method),
+            ]), 'status' => 'pending',
         ]);
     }
 }

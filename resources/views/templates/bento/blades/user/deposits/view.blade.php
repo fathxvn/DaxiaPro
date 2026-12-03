@@ -34,7 +34,7 @@
                     </a>
                 @endif
 
-                @if ($deposit->status === 'pending')
+                @if ($deposit->status === 'pending' && $deposit->expires_at > now()->timestamp && $deposit->paymentMethod?->pay === 'manual')
                     <a href="{{ route('user.deposits.pay', ['pay' => $deposit->paymentMethod->pay, 'transaction_reference' => $deposit->transaction_reference]) }}"
                         class="px-6 py-2 bg-accent-primary hover:bg-accent-primary-hover text-white font-bold rounded-xl transition-all shadow-[0_4px_14px_0_rgba(var(--color-accent-primary),0.39)] hover:shadow-[0_6px_20px_rgba(var(--color-accent-primary),0.23)] hover:-translate-y-[1px] active:translate-y-0">
                         {{ __('Pay Now') }}

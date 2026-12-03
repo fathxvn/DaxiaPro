@@ -13,23 +13,36 @@ final class DepositProof
 
     public static function response(?string $path): BinaryFileResponse
     {
-        abort_unless($path && preg_match('~\A(deposit-proofs|deposits)/[A-Za-z0-9_-]+\.(?:jpe?g|png)\z~i', $path, $matches), 404);
+        $proof = self::verifiedFile($path);
+        abort_unless($proof !== null, 404);
 
-        $disk = Storage::disk($matches[1] === self::DIRECTORY ? 'local' : 'public');
-        $root = realpath($disk->path(''));
-        $file = $disk->path($path);
-        $resolved = realpath($file);
-        abort_unless($root !== false && $resolved === $root.DIRECTORY_SEPARATOR.$path && is_file($resolved), 404);
-
-        $size = filesize($resolved);
-        abort_unless($size > 0 && $size <= self::MAX_KILOBYTES * 1024, 404);
-        $mime = @getimagesize($resolved)['mime'] ?? null;
-        abort_unless(in_array($mime, ['image/jpeg', 'image/png'], true), 404);
-
-        return response()->file($resolved, [
-            'Content-Type' => $mime,
+        return response()->file($proof['path'], [
+            'Content-Type' => $proof['mime'],
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    public static function verifiedFile(?string $path): ?array
+    {
+        if (!$path || !preg_match('~\A(deposit-proofs|deposits)/[A-Za-z0-9_-]+\.(?:jpe?g|png)\z~i', $path, $matches)) {
+            return null;
+        }
+
+        $disk = Storage::disk($matches[1] === self::DIRECTORY ? 'local' : 'public');
+        $root = realpath($disk->path(''));
+        $resolved = realpath($disk->path($path));
+        if ($root === false || $resolved !== $root.DIRECTORY_SEPARATOR.$path || !is_file($resolved)) {
+            return null;
+        }
+
+        $size = filesize($resolved);
+        if ($size === false || $size <= 0 || $size > self::MAX_KILOBYTES * 1024) {
+            return null;
+        }
+
+        $mime = @getimagesize($resolved)['mime'] ?? null;
+
+        return in_array($mime, ['image/jpeg', 'image/png'], true) ? ['path' => $resolved, 'mime' => $mime] : null;
     }
 }

@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Models\Deposit;
 use App\Models\PaymentMethod;
 use App\Models\User;
-use App\Services\NowpaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -70,6 +69,9 @@ class DepositCheckoutTest extends TestCase
         $deposit = Deposit::sole();
         Storage::disk('local')->assertExists($deposit->payment_proof);
         $this->assertSame('pending', $deposit->status);
+        $snapshot = json_decode($deposit->structured_data, true);
+        $this->assertSame('USD', $snapshot['base_currency']);
+        $this->assertSame(\App\Support\DepositCheckout::methodVersion($method), $snapshot['method_version']);
 
         $pay = route('user.deposits.pay', ['manual', $deposit->transaction_reference]);
         $method->update(['status' => 'disabled']);
@@ -93,60 +95,19 @@ class DepositCheckoutTest extends TestCase
         $this->assertUnchanged();
     }
 
-    public function test_gateway_rejects_invalid_selection_currency_and_estimate_without_persisting(): void
+    public function test_automatic_deposits_do_not_accept_new_payments_while_on_hold(): void
     {
-        $method = $this->method('nowpayments', [
-            ['code' => 'dummy', 'status' => 'enabled'],
-            ['code' => 'disabled', 'status' => 'disabled'],
-        ]);
-        $post = route('user.deposits.new.nowpayments-validate');
-        $gateway = $this->mock(NowpaymentService::class);
-        $gateway->shouldReceive('FiatToNowpayment')->once()->with(10.5, 'USD', 'dummy')->andReturn([
-            'status' => true, 'data' => ['estimated_amount' => 3, 'currency_from' => 'USD', 'currency_to' => 'wrong'],
-        ]);
-        $gateway->shouldNotReceive('createPayment');
-
-        $this->postJson($post, ['payment_currency' => 'dummy'])->assertUnprocessable();
-        $this->select($method);
-        foreach (['disabled', 'unknown', ['dummy']] as $currency) {
-            $this->postJson($post, ['payment_currency' => $currency])->assertUnprocessable();
-        }
-        $this->postJson($post, ['payment_currency' => 'dummy'])->assertServiceUnavailable();
-        $this->travel(3)->hours();
-        $this->postJson($post, ['payment_currency' => 'dummy'])->assertUnprocessable();
-        $this->assertUnchanged();
-    }
-
-    public function test_gateway_requires_consistent_unexpired_payment_details(): void
-    {
+        Http::fake([]);
         $method = $this->method('nowpayments', [['code' => 'dummy', 'status' => 'enabled']]);
-        $this->select($method);
+        $this->get(route('user.deposits.new'))->assertOk()->assertViewHas('payment_methods', fn ($methods) => $methods->isEmpty());
+        $this->postJson(route('user.deposits.new-validate'), ['payment_method_id' => $method->id, 'amount' => 10])
+            ->assertUnprocessable();
+        $this->getJson(route('user.deposits.new.nowpayments'))->assertServiceUnavailable();
+        $this->postJson(route('user.deposits.new.nowpayments-validate'), ['payment_currency' => 'dummy'])
+            ->assertServiceUnavailable();
 
-        $gateway = $this->mock(NowpaymentService::class);
-        $gateway->shouldReceive('FiatToNowpayment')->times(3)->andReturn([
-            'status' => true, 'data' => ['estimated_amount' => 3, 'currency_from' => 'usd', 'currency_to' => 'dummy'],
-        ]);
-        foreach ([
-            ['pay_amount' => 4], ['expiration_estimate_date' => now()->subMinute()->toIso8601String()], [],
-        ] as $override) {
-            $gateway->shouldReceive('createPayment')->once()->andReturnUsing(
-                fn ($price, $currency, $amount, $payCurrency, $callback, $reference) => [
-                    'status' => true, 'data' => $override + [
-                        'order_id' => (string) $reference, 'pay_address' => 'dummy-address',
-                        'pay_currency' => $payCurrency, 'pay_amount' => $amount,
-                        'expiration_estimate_date' => now()->addHour()->toIso8601String(),
-                    ],
-                ],
-            );
-        }
-
-        $post = route('user.deposits.new.nowpayments-validate');
-        $this->postJson($post, ['payment_currency' => 'dummy'])->assertServiceUnavailable();
-        $this->postJson($post, ['payment_currency' => 'dummy'])->assertServiceUnavailable();
+        Http::assertNothingSent();
         $this->assertUnchanged();
-        $this->postJson($post, ['payment_currency' => 'dummy'])->assertOk();
-        $this->assertDatabaseHas('deposits', ['status' => 'pending', 'currency' => 'dummy']);
-        $this->assertUnchanged(1);
     }
 
     private function method(string $pay, array $details): PaymentMethod
