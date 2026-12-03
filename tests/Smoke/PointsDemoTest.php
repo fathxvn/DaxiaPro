@@ -80,7 +80,7 @@ class PointsDemoTest extends LocalMysqlTestCase
 
     public function test_operator_changes_audit_history_once_without_touching_legacy_balances(): void
     {
-        [, $accountId] = $this->member();
+        [$member, $accountId] = $this->member();
         [, $otherAccountId] = $this->member();
         $operator = $this->admin();
         $legacy = $this->legacyState();
@@ -90,13 +90,21 @@ class PointsDemoTest extends LocalMysqlTestCase
         $this->get(route('dxp.operator.index'))->assertRedirect(route('admin.login.otp'));
         $this->postJson(route('admin.login.otp.validate'), ['otp_code' => session('admin_login_otp_code')])->assertOk();
         $this->get(route('dxp.operator.index'))->assertOk()
-            ->assertSee('Panel operator')->assertSee('Belum ada perubahan poin.')->assertSee('Menyimpan penyesuaian');
+            ->assertSee('Panel operator')->assertSee('Belum ada perubahan poin.')->assertSee('Menyimpan penyesuaian')
+            ->assertSee($member->username.' · #'.$accountId.' · 0 DXP');
 
         $credit = $this->adjustment($accountId);
-        $this->postJson(route('dxp.operator.adjust'), $credit)->assertRedirect(route('dxp.operator.index'));
-        $this->postJson(route('dxp.operator.adjust'), $credit)->assertRedirect(route('dxp.operator.index'));
+        $this->postJson(route('dxp.operator.adjust'), $credit)->assertRedirect(route('dxp.operator.index'))
+            ->assertSessionHas('dxp_status', 'Penyesuaian DXP telah tercatat.');
+        $this->postJson(route('dxp.operator.adjust'), [...$credit, 'request_id' => strtoupper($credit['request_id'])])
+            ->assertRedirect(route('dxp.operator.index'))
+            ->assertSessionHas('dxp_status', 'Permintaan ini sudah tercatat. Saldo DXP tidak berubah lagi.');
         $this->postJson(route('dxp.operator.adjust'), [...$credit, 'account_id' => $otherAccountId])->assertConflict();
         $this->postJson(route('dxp.operator.adjust'), [...$credit, 'amount' => 11])->assertConflict();
+        $this->post(route('dxp.operator.adjust'), [...$credit, 'amount' => 11])
+            ->assertRedirect(route('dxp.operator.index'))->assertSessionHasErrors('adjustment');
+        $this->get(route('dxp.operator.index'))->assertOk()
+            ->assertSee('Periksa riwayat sebelum mengirim lagi.');
         $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 10]);
         $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $otherAccountId, 'balance' => 0]);
 
@@ -113,7 +121,8 @@ class PointsDemoTest extends LocalMysqlTestCase
         $this->assertSame([10, 7], $entries->pluck('balance_after')->all());
         $this->assertSame([$operator->id, $operator->id], $entries->pluck('operator_admin_id')->all());
         $this->assertSame(['scenario', 'correction'], $entries->pluck('reason')->all());
-        $this->get(route('dxp.operator.index'))->assertOk()->assertSee('Riwayat audit')->assertSee('+10 DXP')->assertSee('-3 DXP');
+        $this->get(route('dxp.operator.index'))->assertOk()->assertSee('Riwayat audit')->assertSee('+10 DXP')->assertSee('-3 DXP')
+            ->assertSee($member->username.' · #'.$accountId);
         $this->assertSame($legacy, $this->legacyState());
 
         $this->postJson(route('admin.logout'))->assertOk();
@@ -133,6 +142,9 @@ class PointsDemoTest extends LocalMysqlTestCase
             ->assertSee($member->username)->assertSee('+15 DXP')
             ->assertDontSee('id="dxp-adjustment"', false);
         $this->postJson(route('dxp.operator.adjust'), $this->adjustment($accountId))->assertNotFound();
+        $this->post(route('dxp.operator.adjust'), $this->adjustment($accountId))
+            ->assertRedirect(route('dxp.operator.index'))->assertSessionHasErrors('adjustment');
+        $this->get(route('dxp.operator.index'))->assertOk()->assertSee('Akun dummy ini tidak tersedia untuk penyesuaian.');
         $this->withSession(['admin_impersonation' => true])
             ->getJson(route('dxp.operator.index'))->assertForbidden()->assertDontSee($member->username);
         session()->forget('admin_impersonation');
@@ -161,6 +173,13 @@ class PointsDemoTest extends LocalMysqlTestCase
 
         $operator->update(['status' => 0]);
         $this->actingAs($operator->refresh(), 'admin')->postJson(route('dxp.operator.adjust'))->assertForbidden();
+        $this->getJson(route('dxp.operator.index'))->assertForbidden();
+
+        $revoked = $this->admin();
+        $this->actingAs($revoked, 'admin')->get(route('dxp.operator.index'))->assertOk();
+        DB::table('dxp_demo_operators')->where('admin_id', $revoked->id)->delete();
+        $this->getJson(route('dxp.operator.index'))->assertForbidden();
+        $this->postJson(route('dxp.operator.adjust'))->assertForbidden();
 
         [$otherUser] = $this->member(dummy: false);
         $this->actingAs($otherUser, 'web')->withSession(['user_otp_verified' => true]);
@@ -179,6 +198,10 @@ class PointsDemoTest extends LocalMysqlTestCase
             ['amount', -1],
             ['amount', 10001],
             ['amount', '999999999999999999999'],
+            ['amount', true],
+            ['account_id', true],
+            ['account_id', ['1']],
+            ['action', ['credit']],
             ['action', 'transfer'],
             ['reason', ''],
             ['request_id', 'invalid-key'],
@@ -188,11 +211,14 @@ class PointsDemoTest extends LocalMysqlTestCase
         }
         $this->postJson(route('dxp.operator.adjust'), $this->adjustment($otherId))->assertNotFound();
         $this->postJson(route('dxp.operator.adjust'), [...$this->adjustment($accountId), 'action' => 'debit'])
-            ->assertUnprocessable()->assertJsonValidationErrors('amount');
+            ->assertUnprocessable()->assertJsonValidationErrors('amount')
+            ->assertJsonPath('errors.amount.0', 'Saldo DXP tidak cukup untuk pengurangan ini.');
         $this->from(route('dxp.operator.index'))
             ->post(route('dxp.operator.adjust'), [...$this->adjustment($accountId), 'amount' => 0])
             ->assertRedirect(route('dxp.operator.index'))->assertSessionHasErrors('amount');
-        $this->get(route('dxp.operator.index'))->assertOk()->assertSee('role="alert"', false);
+        $this->get(route('dxp.operator.index'))->assertOk()->assertSee('role="alert"', false)
+            ->assertSee('Masukkan jumlah DXP sebagai bilangan bulat antara 1 dan 10.000.');
+        $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 0]);
         $this->assertDatabaseMissing('dxp_demo_entries', ['account_id' => $accountId]);
 
         $this->postJson(route('dxp.operator.adjust'), [...$this->adjustment($accountId), 'amount' => 10000])
@@ -222,27 +248,24 @@ class PointsDemoTest extends LocalMysqlTestCase
         $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 10]);
     }
 
-    public function test_ledger_rejects_invalid_reason(): void
+    public function test_ledger_rejects_invalid_adjustments_before_writing(): void
     {
         [, $accountId] = $this->member();
         $operator = $this->admin();
         $requestId = (string) Str::uuid();
 
-        try {
-            app(PointsDemoLedger::class)->adjust(
-                $operator->id,
-                $accountId,
-                $requestId,
-                10,
-                'invalid-reason'
-            );
-
-            $this->fail('Invalid reason must be rejected.');
-        } catch (\Illuminate\Validation\ValidationException $exception) {
-            $this->assertArrayHasKey(
-                'reason',
-                $exception->errors()
-            );
+        foreach ([
+            ['reason', $requestId, 10, 'invalid-reason'],
+            ['request_id', 'invalid-key', 10, 'scenario'],
+            ['amount', $requestId, 0, 'scenario'],
+            ['amount', $requestId, -10001, 'scenario'],
+        ] as [$field, $id, $delta, $reason]) {
+            try {
+                app(PointsDemoLedger::class)->adjust($operator->id, $accountId, $id, $delta, $reason);
+                $this->fail("Invalid $field must be rejected.");
+            } catch (\Illuminate\Validation\ValidationException $exception) {
+                $this->assertArrayHasKey($field, $exception->errors());
+            }
         }
 
         $this->assertDatabaseMissing('dxp_demo_entries', [

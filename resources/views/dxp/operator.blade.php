@@ -19,31 +19,35 @@
         @if ($accounts->isEmpty())
             <p class="muted">Tidak ada akun dummy yang dapat disesuaikan.</p>
         @else
+            @php($selectedAccount = old('account_id'))
             <form id="dxp-adjustment" method="post" action="{{ route('dxp.operator.adjust') }}">
                 @csrf
                 <input type="hidden" name="request_id" value="{{ $requestId }}">
-                <label>Akun dummy
-                    <select name="account_id" required>
+                <label>Akun demo DXP
+                    <select name="account_id" @error('account_id') aria-invalid="true" @enderror required>
                         <option value="">Pilih akun</option>
                         @foreach ($accounts as $account)
-                            <option value="{{ $account->id }}" @selected(old('account_id') == $account->id)>
-                                {{ $account->username }} · {{ number_format($account->balance, 0, ',', '.') }} DXP
+                            <option value="{{ $account->id }}" @selected((is_string($selectedAccount) || is_int($selectedAccount)) && (string) $selectedAccount === (string) $account->id)>
+                                {{ $account->username }} · #{{ $account->id }} · {{ number_format($account->balance, 0, ',', '.') }} DXP
                             </option>
                         @endforeach
                     </select>
                 </label>
                 <label>Tindakan
-                    <select name="action" required>
-                        <option value="credit">Tambah</option>
+                    <select name="action" @error('action') aria-invalid="true" @enderror required>
+                        <option value="">Pilih tindakan</option>
+                        <option value="credit" @selected(old('action') === 'credit')>Tambah</option>
                         <option value="debit" @selected(old('action') === 'debit')>Kurangi</option>
                     </select>
                 </label>
                 <label>Jumlah DXP
                     <input type="number" name="amount" min="1" max="{{ \App\Support\PointsDemo::MAX_BALANCE }}" step="1"
-                        value="{{ is_scalar(old('amount')) ? old('amount') : '' }}" required>
+                        value="{{ is_scalar(old('amount')) ? old('amount') : '' }}"
+                        aria-describedby="dxp-amount-help" @error('amount') aria-invalid="true" @enderror required>
+                    <small id="dxp-amount-help" class="muted">Poin bulat, 1–{{ number_format(\App\Support\PointsDemo::MAX_BALANCE, 0, ',', '.') }} DXP.</small>
                 </label>
                 <label>Alasan
-                    <select name="reason" required>
+                    <select name="reason" @error('reason') aria-invalid="true" @enderror required>
                         <option value="">Pilih alasan</option>
                         @foreach (\App\Support\PointsDemo::REASONS as $value => $label)
                             <option value="{{ $value }}" @selected(old('reason') === $value)>{{ $label }}</option>

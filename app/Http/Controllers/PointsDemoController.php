@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class PointsDemoController extends Controller
 {
@@ -45,16 +46,33 @@ class PointsDemoController extends Controller
     public function adjust(Request $request, PointsDemoLedger $ledger)
     {
         $input = $request->validate([
-            'account_id' => ['required', 'integer', 'min:1'],
-            'action' => ['required', Rule::in(['credit', 'debit'])],
+            'account_id' => ['bail', 'required', 'integer', 'regex:/\A[1-9][0-9]*\z/'],
+            'action' => ['bail', 'required', 'string', Rule::in(['credit', 'debit'])],
             'amount' => ['bail', 'required', 'integer', 'regex:/\A[1-9][0-9]*\z/', 'max:'.PointsDemo::MAX_BALANCE],
-            'reason' => ['required', Rule::in(array_keys(PointsDemo::REASONS))],
-            'request_id' => ['required', 'uuid'],
+            'reason' => ['bail', 'required', 'string', Rule::in(array_keys(PointsDemo::REASONS))],
+            'request_id' => ['bail', 'required', 'uuid'],
+        ], [
+            'account_id.*' => 'Pilih akun dummy yang tersedia.',
+            'action.*' => 'Pilih tindakan tambah atau kurangi.',
+            'amount.*' => 'Masukkan jumlah DXP sebagai bilangan bulat antara 1 dan '.number_format(PointsDemo::MAX_BALANCE, 0, ',', '.').'.',
+            'reason.*' => 'Pilih alasan penyesuaian DXP yang tersedia.',
+            'request_id.*' => 'Permintaan tidak valid. Coba kirim ulang formulir.',
         ]);
 
         $delta = (int) $input['amount'] * ($input['action'] === 'debit' ? -1 : 1);
-        $ledger->adjust($request->user('admin')->id, (int) $input['account_id'], strtolower($input['request_id']), $delta, $input['reason']);
+        try {
+            $applied = $ledger->adjust($request->user('admin')->id, (int) $input['account_id'], $input['request_id'], $delta, $input['reason']);
+        } catch (HttpException $error) {
+            if ($request->expectsJson() || !in_array($error->getStatusCode(), [404, 409], true)) {
+                throw $error;
+            }
 
-        return to_route('dxp.operator.index')->with('dxp_status', 'Penyesuaian DXP telah tercatat.');
+            return to_route('dxp.operator.index')->withErrors(['adjustment' => $error->getMessage()])
+                ->withInput($request->only('account_id', 'action', 'amount', 'reason'));
+        }
+
+        return to_route('dxp.operator.index')->with('dxp_status', $applied
+            ? 'Penyesuaian DXP telah tercatat.'
+            : 'Permintaan ini sudah tercatat. Saldo DXP tidak berubah lagi.');
     }
 }
