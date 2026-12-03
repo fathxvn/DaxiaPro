@@ -93,6 +93,9 @@ class LegacyRouteProtectionTest extends TestCase
             'status' => 'pending',
             'expires_at' => now()->addHour()->timestamp,
             'structured_data' => '{"network":"Dummy","currency":"USD","wallet_address":""}',
+            'amount' => '1',
+            'total_amount' => '1',
+            'converted_amount' => '1',
         ]);
         $this->get($pay)->assertOk();
         DB::table('deposits')->where('id', $id)->update(['status' => 'completed']);
@@ -159,9 +162,9 @@ class LegacyRouteProtectionTest extends TestCase
         ]);
 
         $fixtures = [
-            [$owner->id, 'deposit-a', '30', '2026-01-01 10:00:00'],
-            [$owner->id, 'deposit-b', '10', '2026-01-02 10:00:00'],
-            [$owner->id, 'deposit-c', '20', '2026-01-03 10:00:00'],
+            [$owner->id, 'deposit-a', '100', '2026-01-01 10:00:00'],
+            [$owner->id, 'deposit-b', '2', '2026-01-02 10:00:00'],
+            [$owner->id, 'deposit-c', '10', '2026-01-03 10:00:00'],
             [$other->id, 'other-deposit', '99', '2026-01-04 10:00:00'],
         ];
 

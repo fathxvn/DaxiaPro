@@ -38,9 +38,9 @@ class DepositController extends Controller
     {
         $request->validate([
             'min_deposit' => 'required|numeric|min:0',
-            'max_deposit' => 'required|numeric|min:0',
+            'max_deposit' => 'required|numeric|gt:0|gte:min_deposit',
             'deposit_fee' => 'required|numeric|min:0',
-            'deposit_expires_at' => 'required|numeric|min:1',
+            'deposit_expires_at' => 'required|integer|min:1',
         ]);
 
         $settings = [
