@@ -270,7 +270,7 @@
         <div class="summary-hero">
             <div class="amount-display">
                 <span
-                    class="amount-main">{{ number_format($deposit->total_amount, getSetting('decimal_places', 2)) }}</span>
+                    class="amount-main">{{ number_format($deposit->total_amount, $deposit->decimalPlaces()) }}</span>
                 <span class="currency-code">{{ getSetting('currency') }}</span>
             </div>
             <span class="payment-status status-{{ $deposit->status }}">
@@ -299,18 +299,18 @@
         <table class="breakdown-table">
             <tr class="breakdown-row">
                 <td class="row-desc">{{ __('Base Deposit Amount') }}</td>
-                <td class="row-amt">{{ number_format($deposit->amount, getSetting('decimal_places', 2)) }}
+                <td class="row-amt">{{ number_format($deposit->amount, $deposit->decimalPlaces()) }}
                     {{ getSetting('currency') }}</td>
             </tr>
             <tr class="breakdown-row">
                 <td class="row-desc">{{ __('Processing & Service Fee') }}</td>
-                <td class="row-amt">+ {{ number_format($deposit->fee_amount, getSetting('decimal_places', 2)) }}
+                <td class="row-amt">+ {{ number_format($deposit->fee_amount, $deposit->decimalPlaces()) }}
                     {{ getSetting('currency') }}</td>
             </tr>
             <tr class="total-row">
                 <td class="total-label">{{ __('Total Amount Credited') }}</td>
                 <td class="total-amt-final">
-                    {{ number_format($deposit->total_amount, getSetting('decimal_places', 2)) }}
+                    {{ number_format($deposit->total_amount, $deposit->decimalPlaces()) }}
                     {{ getSetting('currency') }}</td>
             </tr>
         </table>

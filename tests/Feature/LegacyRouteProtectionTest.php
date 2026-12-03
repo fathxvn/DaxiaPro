@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Deposit;
 use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -28,7 +29,9 @@ class LegacyRouteProtectionTest extends TestCase
     public function test_deposit_detail_is_available_only_to_its_owner(): void
     {
         config(['app.offline_development' => false]);
-        Setting::create(['key' => 'decimal_places', 'value' => '2']);
+        app('website_settings');
+        updateSetting('decimal_places', 4);
+        $this->app->forgetInstance('website_settings');
         $owner = $this->user('deposit_owner');
         $other = $this->user('other_user');
         $method = DB::table('payment_methods')->insertGetId([
@@ -57,6 +60,7 @@ class LegacyRouteProtectionTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        $this->assertSame(4, Deposit::decimalPlaces());
         $detail = route('user.deposits.view', 'fixture-deposit-reference');
 
         $this->get($detail)->assertRedirect(route('user.login'));
@@ -65,6 +69,19 @@ class LegacyRouteProtectionTest extends TestCase
         $this->get(route('user.deposits.view', 'missing-fixture'))->assertNotFound();
     }
 
+
+    public function test_deposit_decimal_scale_handles_missing_and_invalid_settings(): void
+    {
+        foreach ([null, '', 'invalid', '-1', '9', '1.5', '0', '8'] as $value) {
+            $this->app->instance('website_settings', (object) ['decimal_places' => $value]);
+            $scale = in_array($value, ['0', '8'], true) ? (int) $value : 2;
+            $deposit = new Deposit(['amount' => '1.123456789']);
+            $expected = [0 => '1', 2 => '1.12', 8 => '1.12345679'];
+
+            $this->assertSame($scale, Deposit::decimalPlaces());
+            $this->assertSame($expected[$scale], $deposit->amount);
+        }
+    }
 
     public function test_deposit_history_validates_sorting_parameters(): void
     {
