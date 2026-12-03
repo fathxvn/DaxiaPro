@@ -1,0 +1,5 @@
+# Deposit proof storage compatibility
+
+New proofs use the local private disk under `storage/app/private/deposit-proofs`. Member downloads use the same authentication, OTP, status and KYC middleware as deposit details and require ownership. Admin downloads use the existing deposit administration guard and OTP middleware. Both return private, non-cacheable JPEG or PNG responses.
+
+Existing `deposits/<filename>` references remain readable through these routes and keep their original files. Before shipping, the hosting owner must block static access to the legacy proof directory at the web server or CDN, including aliases of `/storage/deposits/`. Purge cached proof URLs where applicable and verify an anonymous request to a known dummy proof URL is blocked while authorized application retrieval succeeds. Laravel middleware cannot intercept files served directly by a web server. Preserve backups and choose any later physical relocation separately. Confirm nonstandard names, non-JPEG/PNG files and files above 5 MiB against the hosting inventory because the new endpoints reject them.

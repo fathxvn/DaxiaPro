@@ -80,6 +80,7 @@ Route::prefix('user')->middleware(['auth', 'otp.verified', 'user.status', 'user.
         Route::post('/new/manual/cancel', [DepositController::class, 'manualPaymentCancel'])->name('new.manual-cancel');
         Route::get("/view/{transaction_reference}", [DepositController::class, 'viewDeposit'])->name('view');
         Route::get('pay/{pay}/{transaction_reference}', [DepositController::class, 'payNow'])->name('pay');
+        Route::get('proof/{transaction_reference}', [DepositController::class, 'proof'])->name('proof');
         Route::get('receipt/{transaction_reference}', [DepositController::class, 'downloadReceipt'])->name('receipt');
 
         // Third Party payments

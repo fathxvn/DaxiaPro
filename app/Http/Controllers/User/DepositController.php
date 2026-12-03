@@ -4,11 +4,13 @@ namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
 use App\Models\Deposit;
+use App\Support\DepositProof;
 use App\Models\PaymentMethod;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Barryvdh\DomPDF\Facade\Pdf as PDF;
 
 class DepositController extends Controller
@@ -338,19 +340,14 @@ class DepositController extends Controller
         if ($payment_method->type == 'crypto') {
             $validated = $request->validate([
                 'transaction_hash' => 'required|unique:deposits,transaction_hash|max:255',
-                'proof' => 'required|image|mimes:jpeg,png,jpg|max:5120',
+                'proof' => 'required|image|mimes:jpeg,png,jpg|max:'.DepositProof::MAX_KILOBYTES,
             ]);
         } else {
             $validated = $request->validate([
-                'proof' => 'required|image|mimes:jpeg,png,jpg|max:5120',
+                'proof' => 'required|image|mimes:jpeg,png,jpg|max:'.DepositProof::MAX_KILOBYTES,
             ]);
         }
 
-
-        $proofPath = null;
-        if ($request->hasFile('proof')) {
-            $proofPath = $request->file('proof')->store('deposits', 'public');
-        }
 
         $transaction_reference = Str::orderedUuid();
         $structured_data = null;
@@ -408,13 +405,22 @@ class DepositController extends Controller
         $deposit->exchange_rate = $user_payment_details['exchange_rate'];
         $deposit->transaction_reference = $transaction_reference;
         $deposit->transaction_hash = $request->transaction_hash ?? $transaction_reference;
-        $deposit->payment_proof = $proofPath;
         $deposit->expires_at = now()->addHours(getSetting('deposit_expires_in'))->timestamp;
         $deposit->currency = $user_payment_details['currency'];
         $deposit->structured_data = $structured_data;
         $deposit->auto_res_dump = null;
         $deposit->status = 'pending';
-        $deposit->save();
+        $proofPath = $request->file('proof')->store(DepositProof::DIRECTORY, 'local');
+        abort_if($proofPath === false, 503, __('Payment proof could not be stored.'));
+        $deposit->payment_proof = $proofPath;
+
+        try {
+            $deposit->save();
+        } catch (\Throwable $error) {
+            Storage::disk('local')->delete($proofPath);
+
+            throw $error;
+        }
 
 
         // remove user payment details from session
@@ -500,6 +506,15 @@ class DepositController extends Controller
 
     }
 
+
+    public function proof(Request $request)
+    {
+        $deposit = $request->user()->deposits()
+            ->where('transaction_reference', $request->route('transaction_reference'))
+            ->firstOrFail();
+
+        return DepositProof::response($deposit->payment_proof);
+    }
 
     // donwload receipt
     public function downloadReceipt(Request $request)

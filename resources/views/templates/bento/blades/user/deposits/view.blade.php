@@ -165,11 +165,11 @@
                         <h3 class="text-lg font-bold text-white mb-4">{{ __('Payment Proof') }}</h3>
                         <div
                             class="rounded-xl overflow-hidden border border-white/10 bg-black/20 group relative h-48 md:h-auto">
-                            <img src="{{ asset('storage/' . $deposit->payment_proof) }}" alt="Proof"
+                            <img src="{{ route('user.deposits.proof', $deposit->transaction_reference) }}" alt="Proof"
                                 class="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity">
                             <div
                                 class="absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm">
-                                <a href="{{ asset('storage/' . $deposit->payment_proof) }}" target="_blank"
+                                <a href="{{ route('user.deposits.proof', $deposit->transaction_reference) }}" target="_blank"
                                     class="px-4 py-2 bg-white text-black font-bold rounded-lg transform scale-90 group-hover:scale-100 transition-transform">
                                     {{ __('View Full Image') }}
                                 </a>

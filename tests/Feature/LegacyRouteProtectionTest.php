@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Admin;
 use App\Models\Deposit;
 use App\Models\Setting;
 use App\Models\User;
@@ -9,6 +10,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Http\UploadedFile;
 use Tests\TestCase;
 
 class LegacyRouteProtectionTest extends TestCase
@@ -62,11 +65,55 @@ class LegacyRouteProtectionTest extends TestCase
         ]);
         $this->assertSame(4, Deposit::decimalPlaces());
         $detail = route('user.deposits.view', 'fixture-deposit-reference');
+        $pay = route('user.deposits.pay', ['manual', 'fixture-deposit-reference']);
+        $receipt = route('user.deposits.receipt', 'fixture-deposit-reference');
+        $proof = route('user.deposits.proof', 'fixture-deposit-reference');
+        $id = DB::table('deposits')->value('id');
+        $adminProof = route('admin.deposits.proof', $id);
+        $png = UploadedFile::fake()->image('fixture.png')->getContent();
+        Storage::fake('local')->put('deposit-proofs/fixture.png', $png);
+        Storage::fake('public')->put('deposits/legacy.png', $png);
+        DB::table('deposits')->where('id', $id)->update(['payment_proof' => 'deposit-proofs/fixture.png']);
+
+        foreach ([$pay, $receipt, $proof] as $url) {
+            $this->get($url)->assertRedirect(route('user.login'));
+        }
+        $this->get($adminProof)->assertRedirect(route('admin.login'));
 
         $this->get($detail)->assertRedirect(route('user.login'));
         $this->actingAs($other)->get($detail)->assertNotFound();
+        $this->get($pay)->assertRedirect(route('user.deposits.index'));
+        $this->get($receipt)->assertRedirect(route('user.deposits.index'));
+        $this->get($proof)->assertNotFound();
+        $this->get($adminProof)->assertRedirect(route('admin.login'));
         $this->actingAs($owner)->get($detail)->assertOk()->assertSee('fixture-deposit-reference');
         $this->get(route('user.deposits.view', 'missing-fixture'))->assertNotFound();
+        DB::table('payment_methods')->where('id', $method)->update(['status' => 'enabled']);
+        DB::table('deposits')->where('id', $id)->update([
+            'status' => 'pending',
+            'expires_at' => now()->addHour()->timestamp,
+            'structured_data' => '{"network":"Dummy","currency":"USD","wallet_address":""}',
+        ]);
+        $this->get($pay)->assertOk();
+        DB::table('deposits')->where('id', $id)->update(['status' => 'completed']);
+        $this->get($receipt)->assertOk()->assertDownload('receipt-fixture-deposit-reference.pdf');
+        $this->get($proof)->assertOk()->assertHeader('Content-Type', 'image/png');
+
+        DB::table('deposits')->where('id', $id)->update(['payment_proof' => 'deposits/legacy.png']);
+        $this->get($proof)->assertOk();
+        $admin = Admin::create([
+            'name' => 'Fixture Admin', 'username' => 'proof_admin',
+            'email' => 'proof-admin@example.test', 'password' => 'fixture-only-password',
+        ]);
+        $this->actingAs($admin, 'admin')->get($adminProof)->assertOk();
+
+        Storage::disk('local')->put('deposit-proofs/bogus.png', 'plain text');
+        Storage::disk('local')->put('deposit-proofs/oversized.png', str_pad($png, 5120 * 1024 + 1));
+        foreach (['deposit-proofs/../private.png', 'deposit-proofs/bogus.png', 'deposit-proofs/oversized.png'] as $path) {
+            DB::table('deposits')->where('id', $id)->update(['payment_proof' => $path]);
+            $this->get($adminProof)->assertNotFound();
+        }
+        Storage::disk('public')->assertExists('deposits/legacy.png');
     }
 
 

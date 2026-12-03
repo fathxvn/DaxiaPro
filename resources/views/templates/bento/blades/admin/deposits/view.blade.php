@@ -216,11 +216,11 @@
                             {{ __('Payment Proof') }}</h3>
                         <div
                             class="rounded-xl overflow-hidden border border-white/10 bg-black/40 group relative h-56 cursor-pointer relative z-10 shadow-inner">
-                            <img src="{{ asset('storage/' . $deposit->payment_proof) }}" alt="Proof"
+                            <img src="{{ route('admin.deposits.proof', $deposit->id) }}" alt="Proof"
                                 class="w-full h-full object-cover opacity-60 group-hover:opacity-100 group-hover:scale-105 transition-all duration-500">
                             <div
                                 class="absolute inset-0 flex items-center justify-center bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity duration-300 backdrop-blur-sm">
-                                <a href="{{ asset('storage/' . $deposit->payment_proof) }}" target="_blank"
+                                <a href="{{ route('admin.deposits.proof', $deposit->id) }}" target="_blank"
                                     class="px-5 py-2.5 bg-white/10 hover:bg-white text-white hover:text-black font-bold tracking-wide rounded-xl transform scale-90 group-hover:scale-100 transition-all border border-white/20 hover:border-transparent flex items-center gap-2">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"

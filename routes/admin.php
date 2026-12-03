@@ -98,6 +98,7 @@ Route::middleware(['auth:admin', 'admin.otp.verified', 'sandbox'])->group(functi
     Route::prefix('deposits')->name('deposits.')->group(function () {
         Route::get('/', [DepositController::class, 'index'])->name('index');
         Route::get('view/{id}', [DepositController::class, 'viewDeposit'])->name('view');
+        Route::get('proof/{id}', [DepositController::class, 'proof'])->name('proof');
         Route::post('edit/{id}', [DepositController::class, 'update'])->name('update')->withoutMiddleware('sandbox');
         Route::post('delete/{id}', [DepositController::class, 'delete'])->name('delete');
     });

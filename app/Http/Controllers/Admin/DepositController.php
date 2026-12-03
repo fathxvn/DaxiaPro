@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\Deposit;
+use App\Support\DepositProof;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -280,6 +281,11 @@ class DepositController extends Controller
         $template = config('site.template');
 
         return view('templates.' . $template . '.blades.admin.deposits.view', compact('page_title', 'deposit'));
+    }
+
+    public function proof($id)
+    {
+        return DepositProof::response(Deposit::findOrFail($id)->payment_proof);
     }
 
     public function update(Request $request, $id)
