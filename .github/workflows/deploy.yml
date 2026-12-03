@@ -1,14 +1,13 @@
-name: DaxiaPro FTPS Deployment
+name: DaxiaPro FTPS Review Simulation
 
+# Manually create a lightweight ftps-review-<CI run ID> tag at the reviewed CI commit.
 on:
   push:
-    branches:
-      - cd/ftps-deployment
-    paths:
-      - '.github/workflows/deploy.yml'
-  workflow_dispatch:
+    tags:
+      - 'ftps-review-*'
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -16,75 +15,140 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  connection-test:
-    name: FTPS Deployment Verification
+  dummy-review:
+    name: Verify artifact and simulate dummy rollback
+    if: github.event.created && !github.event.deleted
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
 
     steps:
-      - name: Test secure FTPS transfer
+      - name: Checkout the reviewed commit
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ftps_review.py
+            /scripts/tests/test_ftps_review.py
+            /app/Http/Controllers/User/DepositController.php
+            /app/Http/Controllers/Admin/Settings/DepositController.php
+
+      - name: Verify successful CI and its exact release artifact
+        id: artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$GITHUB_REF" =~ ^refs/tags/ftps-review-([1-9][0-9]*)$ ]]; then
+            echo 'Expected a tag named ftps-review-<CI run ID>' >&2
+            exit 1
+          fi
+          run_id="${BASH_REMATCH[1]}"
+          sha="$(git rev-parse HEAD)"
+          if [[ "$sha" != "$GITHUB_SHA" ]]; then
+            echo 'Checkout does not match the tagged commit' >&2
+            exit 1
+          fi
+
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" |
+            jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '
+              (.path | split("@")[0]) == ".github/workflows/ci.yml"
+              and .head_repository.full_name == $repo
+              and .head_branch == "cd/ftps-deployment"
+              and .head_sha == $sha
+              and .event == "push"
+              and .status == "completed"
+              and .conclusion == "success"
+            ' >/dev/null; then
+            echo 'Expected a successful DaxiaPro CI push run for the tagged review-branch commit' >&2
+            exit 1
+          fi
+
+          artifact="daxiapro-review-$sha"
+          artifact_dir="$(mktemp -d "$RUNNER_TEMP/daxiapro-artifact.XXXXXXXX")"
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "$artifact_dir"
+
+          python3 -B - "$artifact_dir" "$sha" <<'PY'
+          import sys
+          from hashlib import sha256
+          from pathlib import Path
+          from subprocess import check_output
+
+          root = Path(sys.argv[1])
+          commit = sys.argv[2]
+          controllers = {
+              'app/Http/Controllers/User/DepositController.php',
+              'app/Http/Controllers/Admin/Settings/DepositController.php',
+          }
+          payload = controllers | {'COMMIT'}
+          files = set()
+          for entry in root.rglob('*'):
+              if entry.is_symlink() or not (entry.is_dir() or entry.is_file()):
+                  raise SystemExit('Unexpected artifact file type')
+              if entry.is_file():
+                  files.add(entry.relative_to(root).as_posix())
+          if files != payload | {'SHA256SUMS'}:
+              raise SystemExit('Unexpected artifact file set')
+          if (root / 'COMMIT').read_bytes() != f'{commit}\n'.encode('ascii'):
+              raise SystemExit('Artifact COMMIT does not match the tagged commit')
+
+          verified = set()
+          for line in (root / 'SHA256SUMS').read_text(encoding='ascii').splitlines():
+              digest, separator, name = line.partition('  ')
+              if not separator or name not in payload or name in verified:
+                  raise SystemExit('Unexpected artifact checksum entry')
+              if sha256((root / name).read_bytes()).hexdigest() != digest:
+                  raise SystemExit(f'Artifact checksum mismatch for {name}')
+              verified.add(name)
+          if verified != payload:
+              raise SystemExit('Missing artifact checksum entries')
+
+          for name in controllers:
+              if (root / name).read_bytes() != check_output(['git', 'show', f'{commit}:{name}']):
+                  raise SystemExit(f'Artifact content differs from Git for {name}')
+          PY
+          printf 'Verified CI run %s and artifact %s\n' "$run_id" "$artifact"
+
+      - name: Run local FTPS simulation tests
+        id: local
+        run: python3 -B -m unittest discover -s scripts/tests -v
+
+      # MLSD with type facts and rename-over-existing are required server capabilities.
+      - name: Verify remote FTPS using fixed dummy text
+        id: ftps
         env:
           FTPS_HOST: ${{ secrets.FTPS_HOST }}
           FTPS_PORT: ${{ secrets.FTPS_PORT }}
           FTPS_USERNAME: ${{ secrets.FTPS_USERNAME }}
           FTPS_PASSWORD: ${{ secrets.FTPS_PASSWORD }}
         run: |
-          python3 <<'PY'
+          python3 -B - <<'PY'
           import os
-          import ssl
-          import io
-          import uuid
-          import hashlib
-          from ftplib import FTP_TLS
+          from scripts.ftps_review import FTPSReviewStorage, run_simulation
 
-          host = os.environ["FTPS_HOST"]
-          port = int(os.environ["FTPS_PORT"])
-          username = os.environ["FTPS_USERNAME"]
-          password = os.environ["FTPS_PASSWORD"]
+          try:
+              host = os.environ['FTPS_HOST']
+              port = int(os.environ['FTPS_PORT'])
+              username = os.environ['FTPS_USERNAME']
+              password = os.environ['FTPS_PASSWORD']
+              if not (host and username and password and 1 <= port <= 65535):
+                  raise ValueError
+          except (KeyError, ValueError):
+              raise SystemExit('FTPS configuration is missing or invalid') from None
 
-          filename = f"github-deploy-test-{uuid.uuid4().hex}.txt"
-          payload = b"DaxiaPro GitHub Actions deployment test\n"
-          expected = hashlib.sha256(payload).hexdigest()
-
-          context = ssl.create_default_context()
-
-          with FTP_TLS(context=context, timeout=30) as ftp:
-              ftp.connect(host, port)
-              ftp.auth()
-              ftp.login(username, password)
-              ftp.prot_p()
-
-              print("PASS: Secure FTPS connection")
-
-              if ftp.pwd() != "/":
-                  raise RuntimeError("Unexpected FTP root directory")
-
-              print("PASS: FTP root verification")
-
-              ftp.storbinary(
-                  f"STOR {filename}",
-                  io.BytesIO(payload)
-              )
-
-              print("PASS: File uploaded")
-
-              downloaded = io.BytesIO()
-              ftp.retrbinary(
-                  f"RETR {filename}",
-                  downloaded.write
-              )
-
-              actual = hashlib.sha256(
-                  downloaded.getvalue()
-              ).hexdigest()
-
-              if actual != expected:
-                  raise RuntimeError("Checksum mismatch")
-
-              print("PASS: SHA256 integrity verification")
-
-              ftp.delete(filename)
-
-              print("PASS: Test file cleanup")
-              print("FTPS DEPLOYMENT VERIFICATION SUCCESSFUL")
+          storage = FTPSReviewStorage(host, port, username, password)
+          print(f'Scratch directory {storage.directory}', flush=True)
+          run_simulation(storage, seed_previous=True, force_rollback=True)
+          print('Secure FTPS, verified dummy replacement, rollback, and cleanup passed')
           PY
+
+      - name: Summarize review outcome
+        if: always()
+        env:
+          ARTIFACT_OUTCOME: ${{ steps.artifact.outcome }}
+          LOCAL_OUTCOME: ${{ steps.local.outcome }}
+          FTPS_OUTCOME: ${{ steps.ftps.outcome }}
+        run: |
+          printf '### FTPS review simulation\n\n- CI and artifact gate `%s`\n- Local tests `%s`\n- Remote dummy simulation `%s`\n' \
+            "${ARTIFACT_OUTCOME:-skipped}" "${LOCAL_OUTCOME:-skipped}" "${FTPS_OUTCOME:-skipped}" \
+            >> "$GITHUB_STEP_SUMMARY"
