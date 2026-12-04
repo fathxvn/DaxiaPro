@@ -45,6 +45,8 @@ class PointsDemoTest extends LocalMysqlTestCase
     public function test_member_sees_only_their_balance_and_history_after_login_and_otp(): void
     {
         [$member, $accountId] = $this->member();
+        $member->balance = '1234.56';
+        $member->save();
         [, $otherAccountId] = $this->member();
         $operator = $this->admin();
         DB::table('dxp_demo_accounts')->where('id', $otherAccountId)->update(['balance' => 99]);
@@ -65,7 +67,8 @@ class PointsDemoTest extends LocalMysqlTestCase
 
         $this->get(route('dxp.user.index', ['account_id' => $otherAccountId]))
             ->assertOk()->assertSee('Saldo DXP')->assertSee('0 DXP')->assertSee('Belum ada perubahan poin.')
-            ->assertDontSee('99 DXP')->assertDontSee('Koreksi demonstrasi')->assertDontSee('ID operator');
+            ->assertDontSee('$1,234.56')->assertDontSee('99 DXP')
+            ->assertDontSee('Koreksi demonstrasi')->assertDontSee('ID operator');
         $this->get(route('dxp.user.index', ['page' => 2, 'account_id' => $otherAccountId]))
             ->assertOk()->assertSee('Tidak ada catatan pada halaman ini.')->assertSee('Sebelumnya')
             ->assertDontSee('99 DXP');
@@ -73,6 +76,11 @@ class PointsDemoTest extends LocalMysqlTestCase
         app(PointsDemoLedger::class)->adjust($operator->id, $accountId, (string) Str::uuid(), 15, 'scenario');
         $this->get(route('dxp.user.index', ['account_id' => $otherAccountId]))
             ->assertOk()->assertSee('15 DXP')->assertSee('Uji skenario')->assertDontSee('99 DXP');
+        $this->assertDatabaseHas('users', ['id' => $member->id, 'balance' => '1234.56']);
+        $this->get(route('user.dashboard'))->assertOk()
+            ->assertSee('Exchange rates are temporarily unavailable.')
+            ->assertSeeInOrder(['Wallet Balance', '$1,234.56'])
+            ->assertDontSee('Saldo DXP');
         $this->postJson(route('dxp.operator.adjust'), $this->adjustment($accountId))->assertUnauthorized();
         $this->postJson(route('user.logout'))->assertOk();
         $this->get(route('dxp.user.index'))->assertRedirect(route('user.login'));

@@ -17,17 +17,18 @@ class DashboardController extends Controller
         $template = config('site.template');
         $page_title = __('Dashboard');
         $user = auth()->user();
+        $balance = $user->balance;
         $rate = $exchangeRate->get();
         if ($rate === null) {
             return view("templates.$template.blades.partials.dashboard-unavailable", [
                 'page_title' => $page_title,
                 'layout' => "templates.$template.blades.layouts.user",
                 'historyRoute' => 'user.transactions',
+                'balance' => $balance,
             ]);
         }
 
         // 1. Hero Stats
-        $balance = $user->balance;
         $trading_equity = $user->tradingAccounts()->sum('equity') * $rate;
         $bond_holdings_value = $user->bondHoldings()->active()->sum('amount');
         // Total Equity = Balance + Trading Equity + Bonds
