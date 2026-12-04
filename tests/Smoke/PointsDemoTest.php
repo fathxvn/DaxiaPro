@@ -212,11 +212,53 @@ class PointsDemoTest extends LocalMysqlTestCase
         $this->get(route('dxp.operator.index'))->assertRedirect(route('admin.login'));
     }
 
+    public function test_member_and_operator_history_displays_directions_and_paginates(): void
+    {
+        [$member, $accountId] = $this->member();
+        [$other, $otherAccountId] = $this->member();
+        $operator = $this->admin();
+        $ledger = app(PointsDemoLedger::class);
+        $this->travelTo(now('UTC')->setDate(2025, 3, 15)->setTime(12, 34, 56));
+
+        $ledger->adjust($operator->id, $accountId, (string) Str::uuid(), 40, 'scenario');
+        for ($i = 0; $i < 14; $i++) {
+            $ledger->adjust($operator->id, $accountId, (string) Str::uuid(), 1, 'scenario');
+        }
+        $ledger->adjust($operator->id, $accountId, (string) Str::uuid(), -3, 'correction');
+        $ledger->adjust($operator->id, $otherAccountId, (string) Str::uuid(), 99, 'scenario');
+
+        $this->actingAs($member, 'web')->withSession(['user_otp_verified' => true]);
+        $this->get(route('dxp.user.index', ['account_id' => $otherAccountId]))->assertOk()
+            ->assertSee('Waktu (UTC)')
+            ->assertSeeInOrder(['2025-03-15 12:34:56', 'Keluar', '-3 DXP', '51 DXP', 'Koreksi demonstrasi'])
+            ->assertSee('Arah')
+            ->assertSee(route('dxp.user.index', ['page' => 2]))
+            ->assertDontSee('+40 DXP')->assertDontSee('+99 DXP')->assertDontSee('ID operator');
+        $this->get(route('dxp.user.index', ['page' => 2]))->assertOk()
+            ->assertSeeInOrder(['Masuk', '+40 DXP'])
+            ->assertSee('Sebelumnya')->assertDontSee('Berikutnya')->assertDontSee('-3 DXP');
+        $this->get(route('dxp.user.index', ['page' => 3]))->assertOk()
+            ->assertSee('Tidak ada catatan pada halaman ini.')->assertSee('Sebelumnya');
+
+        $this->actingAs($operator, 'admin')->withSession(['admin_otp_verified' => true]);
+        $this->get(route('dxp.operator.index'))->assertOk()
+            ->assertSee('ID operator')
+            ->assertSeeInOrder([$other->username.' · #'.$otherAccountId, 'Masuk', '+99 DXP', 'Keluar', '-3 DXP'])
+            ->assertSee(route('dxp.operator.index', ['page' => 2]))->assertDontSee('+40 DXP');
+        $this->get(route('dxp.operator.index', ['page' => 2]))->assertOk()
+            ->assertSeeInOrder(['Masuk', '+40 DXP'])
+            ->assertSee('Sebelumnya')->assertDontSee('Berikutnya')->assertDontSee('+99 DXP');
+        $this->get(route('dxp.operator.index', ['page' => 3]))->assertOk()
+            ->assertSee('Tidak ada catatan pada halaman ini.')->assertSee('Sebelumnya');
+    }
+
     public function test_operator_can_review_history_after_member_loses_adjustment_eligibility(): void
     {
         [$member, $accountId] = $this->member();
         $operator = $this->admin();
         app(PointsDemoLedger::class)->adjust($operator->id, $accountId, (string) Str::uuid(), 15, 'scenario');
+        $entries = DB::table('dxp_demo_entries')->where('account_id', $accountId);
+        $originalEntry = (array) $entries->sole();
         $member->update(['status' => 'suspended']);
 
         $this->actingAs($operator, 'admin')->withSession(['admin_otp_verified' => true]);
@@ -236,7 +278,7 @@ class PointsDemoTest extends LocalMysqlTestCase
             ->getJson(route('dxp.user.index'))->assertForbidden()->assertDontSee('15 DXP');
 
         $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 15]);
-        $this->assertSame(1, DB::table('dxp_demo_entries')->where('account_id', $accountId)->count());
+        $this->assertSame($originalEntry, (array) $entries->sole());
     }
 
     public function test_demo_rejects_unenrolled_admins_non_dummy_identities_and_impersonation(): void

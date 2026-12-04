@@ -11,6 +11,7 @@
                         @if ($operatorView)
                             <th scope="col">Akun</th><th scope="col">ID operator</th>
                         @endif
+                        <th scope="col">Arah</th>
                         <th scope="col">Perubahan</th><th scope="col">Saldo sesudah</th><th scope="col">Alasan</th>
                     </tr>
                 </thead>
@@ -22,6 +23,7 @@
                                 <td>{{ $entry->username ?: 'Akun demo' }} · #{{ $entry->account_id }}</td>
                                 <td>{{ $entry->operator_admin_id }}</td>
                             @endif
+                            <td>{{ $entry->delta < 0 ? 'Keluar' : 'Masuk' }}</td>
                             <td>{{ $entry->delta > 0 ? '+' : '' }}{{ number_format($entry->delta, 0, ',', '.') }} DXP</td>
                             <td>{{ number_format($entry->balance_after, 0, ',', '.') }} DXP</td>
                             <td>{{ \App\Support\PointsDemo::REASONS[$entry->reason] ?? $entry->reason }}</td>
