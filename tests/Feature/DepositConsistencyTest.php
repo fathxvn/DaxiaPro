@@ -165,14 +165,52 @@ class DepositConsistencyTest extends TestCase
         $this->postJson(route('admin.users.bulk-action'), ['action' => 'delete', 'ids' => [$deposit->user_id]])
             ->assertConflict();
         $this->postJson(route('admin.settings.deposit.delete', $deposit->payment_method_id))->assertConflict();
-        $this->postJson(route('admin.users.credit-debit', $deposit->user_id), ['type' => 'credit', 'amount' => 1])
-            ->assertConflict();
 
         $this->assertSame('completed', $deposit->refresh()->status);
         $this->assertSame('15.30', $deposit->user->getRawOriginal('balance'));
         $this->assertDatabaseHas('transactions', ['id' => $transaction->id, 'reference' => $transaction->reference]);
         $this->getJson(route('admin.deposits.view', $deposit))->assertOk();
         $this->getJson(route('admin.transactions.index'))->assertOk();
+    }
+
+    public function test_standalone_adjustment_stays_on_hold_and_preserves_transaction_history(): void
+    {
+        $deposit = $this->fixture();
+        $member = $deposit->user;
+        $adjustment = route('admin.users.credit-debit', $member);
+        $history = route('admin.transactions.index', ['user_id' => $member->id]);
+        $credit = ['type' => 'credit', 'amount' => '1.00'];
+
+        $this->postJson($adjustment, $credit)->assertUnauthorized();
+        $this->getJson($history)->assertUnauthorized();
+        $this->actingAs($member, 'web');
+        $this->postJson($adjustment, $credit)->assertUnauthorized();
+        $this->getJson($history)->assertUnauthorized();
+
+        $this->actingAs($this->admin(), 'admin')->withSession(['admin_login_otp_code' => 'fixture']);
+        $this->postJson($adjustment, $credit)->assertForbidden();
+        $this->getJson($history)->assertForbidden();
+        $this->assertPending($deposit);
+
+        $this->withSession(['admin_otp_verified' => true]);
+        $this->approve($deposit)->assertOk();
+        $posting = Transaction::sole()->getRawOriginal();
+        $balance = $member->refresh()->getRawOriginal('balance');
+
+        foreach ([
+            $credit,
+            $credit,
+            ['type' => 'debit', 'amount' => '1.00'],
+            ['type' => 'credit', 'amount' => '-1.00'],
+            ['type' => 'invalid', 'amount' => '1.00'],
+        ] as $payload) {
+            $this->postJson($adjustment, $payload)->assertConflict();
+        }
+
+        $this->getJson($history)->assertOk()->assertSee($posting['reference']);
+        $this->assertSame($posting, Transaction::sole()->getRawOriginal());
+        $this->assertSame($balance, $member->refresh()->getRawOriginal('balance'));
+        Http::assertNothingSent();
     }
 
     public function test_repeated_callbacks_and_admin_approval_leave_automatic_deposits_on_hold(): void
