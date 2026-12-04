@@ -81,9 +81,9 @@
                                     </div>
                                     <div class="flex flex-col gap-2">
                                         <h3 class="text-xl font-black text-white uppercase tracking-tighter">
-                                            {{ __('Unlicensed Software') }}</h3>
+                                            {{ __('License Verification') }}</h3>
                                         <p class="text-[11px] text-slate-400 font-medium leading-relaxed max-w-xs">
-                                            {{ __('Your installation is not yet activated. Please enter a valid license key below to unlock all features.') }}
+                                            {{ $verification_message }}
                                         </p>
                                     </div>
                                     <div
@@ -156,16 +156,9 @@
                                             <span
                                                 class="text-[9px] font-black text-slate-500 uppercase tracking-widest">{{ __('Activated On') }}</span>
                                             <span
-                                                class="text-xs font-bold text-white">{{ $license_information['date'] ? date('M d, Y', strtotime($license_information['date'])) : 'N/A' }}</span>
+                                                class="text-xs font-bold text-white">{{ !empty($license_information['date']) ? date('M d, Y', strtotime($license_information['date'])) : 'N/A' }}</span>
                                         </div>
 
-                                        <div
-                                            class="p-4 rounded-2xl bg-white/5 border border-white/10 flex flex-col gap-1 col-span-full">
-                                            <span
-                                                class="text-[9px] font-black text-slate-500 uppercase tracking-widest">{{ __('License Key') }}</span>
-                                            <span
-                                                class="text-xs font-bold text-white tracking-widest">{{ sandBoxCredentials($license_information['license_key'] ?? 'N/A') }}</span>
-                                        </div>
                                     </div>
                                 </div>
                             @endif
@@ -197,8 +190,7 @@
                                 <label class="text-[11px] font-bold text-slate-500 uppercase tracking-widest">
                                     {{ __('License Key') }}
                                 </label>
-                                <input type="text" name="product_key"
-                                    value="{{ sandBoxCredentials(safeDecrypt(config('site.product_key'))) }}"
+                                <input type="password" name="product_key" autocomplete="new-password"
                                     class="flat-input" placeholder="Enter License Key">
                                 <div class="text-[10px] text-slate-400 font-medium leading-relaxed">
                                     {{ __('Purchase license key from') }}
@@ -305,9 +297,8 @@
                                     <label class="text-[15px] font-bold text-slate-500 uppercase tracking-widest">
                                         {{ __('API Key') }}
                                     </label>
-                                    <input type="text" name="binso_api_key"
-                                        value="{{ sandBoxCredentials(safeDecrypt(config('site.binso_api_key'))) ?? 'DEMO' }}"
-                                        class="flat-input" placeholder="Enter Binso API Key">
+                                    <input type="password" name="binso_api_key" autocomplete="new-password"
+                                        class="flat-input" placeholder="Leave blank to keep the current key">
                                     <div class="text-[10px] text-slate-400 font-medium leading-relaxed">
                                         {{ __('Get your binso API Key from') }}
                                         <a href="https://binso.com" target="_blank"
