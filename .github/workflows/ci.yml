@@ -144,6 +144,35 @@ jobs:
             app php vendor/bin/phpunit tests/Smoke \
             --do-not-cache-result --testdox
 
+      - name: Prepare release package
+        if: github.event_name == 'push' && github.ref == 'refs/heads/cd/ftps-deployment'
+        run: |
+          mkdir -p release-package
+
+          files=(
+            app/Http/Controllers/User/DepositController.php
+            app/Http/Controllers/Admin/Settings/DepositController.php
+          )
+
+          for file in "${files[@]}"; do
+            install -D -m 644 "$file" "release-package/$file"
+          done
+
+          git rev-parse HEAD > release-package/COMMIT
+
+          cd release-package
+          sha256sum "${files[@]}" COMMIT > SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Publish release artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/cd/ftps-deployment'
+        uses: actions/upload-artifact@v7
+        with:
+          name: daxiapro-review-${{ github.sha }}
+          path: release-package/
+          retention-days: 14
+          if-no-files-found: error
+
       - name: Cleanup CI environment
         if: always()
         run: docker compose down --volumes --remove-orphans
