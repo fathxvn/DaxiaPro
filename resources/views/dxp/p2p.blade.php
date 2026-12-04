@@ -38,7 +38,9 @@
             <label>
                 Jumlah DXP
                 <input name="amount" inputmode="numeric" required value="{{ is_scalar($amount) ? $amount : '' }}"
-                    @error('amount') aria-invalid="true" aria-describedby="amount-error" @enderror>
+                    aria-describedby="amount-help{{ $errors->has('amount') ? ' amount-error' : '' }}"
+                    @error('amount') aria-invalid="true" @enderror>
+                <small id="amount-help" class="muted">Poin bulat, 1–{{ number_format(\App\Support\PointsDemo::MAX_BALANCE, 0, ',', '.') }} DXP.</small>
                 @error('amount') <span id="amount-error" role="alert">{{ $message }}</span> @enderror
             </label>
             <button type="submit">Tinjau simulasi</button>

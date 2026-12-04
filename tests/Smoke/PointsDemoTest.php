@@ -99,8 +99,14 @@ class PointsDemoTest extends LocalMysqlTestCase
         $this->actingAs($member, 'web')->withSession(['user_otp_verified' => true]);
 
         $this->get(route('dxp.user.index'))->assertOk()->assertSee($url);
-        $this->get($url)->assertOk()->assertSee('User ID penerima')->assertSee('Contoh riwayat simulasi')
-            ->assertSee('Keluar')->assertSee('Masuk')->assertSee('-25 DXP')->assertSee('+40 DXP')
+        $this->get($url)->assertOk()->assertSee('User ID penerima')
+            ->assertSeeInOrder([
+                'Contoh riwayat simulasi',
+                'Keluar', 'Rani Demo · DEMO-001', '-25 DXP',
+                'Masuk', 'Bima Demo · DEMO-002', '+40 DXP',
+            ])
+            ->assertSee('aria-describedby="amount-help"', false)
+            ->assertSee('Poin bulat, 1–10.000 DXP.')
             ->assertDontSee('Konfirmasi simulasi')->assertDontSee($otherMember->username);
 
         $payload = ['recipient_id' => 'DEMO-002', 'amount' => '1234', 'account_id' => $otherAccountId];
@@ -108,6 +114,8 @@ class PointsDemoTest extends LocalMysqlTestCase
             $this->post($url, $payload)->assertOk()->assertSee('Konfirmasi simulasi')
                 ->assertSee('Penerima')->assertSee('Bima Demo · DEMO-002')->assertSee('1.234 DXP');
         }
+        $this->post($url, [...$payload, 'amount' => '10000'])->assertOk()
+            ->assertSee('Konfirmasi simulasi')->assertSee('<dd>10.000 DXP</dd>', false);
         $this->get($url)->assertOk()->assertDontSee('1.234 DXP')->assertSee('Contoh riwayat simulasi');
 
         $this->from($url)->post($url, ['recipient_id' => (string) $otherMember->id, 'amount' => '1.5'])
@@ -115,6 +123,7 @@ class PointsDemoTest extends LocalMysqlTestCase
         $this->get($url)->assertOk()->assertSee('role="alert"', false)
             ->assertSee('Gunakan User ID dummy yang tersedia di formulir.')
             ->assertSee('Masukkan jumlah simulasi sebagai bilangan bulat')
+            ->assertSee('aria-describedby="amount-help amount-error"', false)
             ->assertDontSee('Konfirmasi simulasi')->assertDontSee($otherMember->username);
 
         $input = ['recipient_id' => 'DEMO-001', 'amount' => '10'];
