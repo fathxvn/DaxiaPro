@@ -299,8 +299,13 @@ class PointsDemoTest extends LocalMysqlTestCase
         $this->from(route('dxp.operator.index'))
             ->post(route('dxp.operator.adjust'), [...$this->adjustment($accountId), 'amount' => 0])
             ->assertRedirect(route('dxp.operator.index'))->assertSessionHasErrors('amount');
-        $this->get(route('dxp.operator.index'))->assertOk()->assertSee('role="alert"', false)
+        $form = $this->get(route('dxp.operator.index'))->assertOk()
+            ->assertSee('id="dxp-adjust-errors" role="alert"', false)
             ->assertSee('Masukkan jumlah DXP sebagai bilangan bulat antara 1 dan 10.000.');
+        $this->assertMatchesRegularExpression(
+            '/<input[^>]*name="amount"[^>]*aria-describedby="dxp-amount-help dxp-adjust-errors"\s+aria-invalid="true"/',
+            $form->getContent(),
+        );
         $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 0]);
         $this->assertDatabaseMissing('dxp_demo_entries', ['account_id' => $accountId]);
 

@@ -10,7 +10,7 @@
             <p role="status">{{ session('dxp_status') }}</p>
         @endif
         @if ($errors->any())
-            <ul role="alert">
+            <ul id="dxp-adjust-errors" role="alert">
                 @foreach ($errors->all() as $error)
                     <li>{{ $error }}</li>
                 @endforeach
@@ -24,7 +24,7 @@
                 @csrf
                 <input type="hidden" name="request_id" value="{{ $requestId }}">
                 <label>Akun demo DXP
-                    <select name="account_id" @error('account_id') aria-invalid="true" @enderror required>
+                    <select name="account_id" @error('account_id') aria-invalid="true" aria-describedby="dxp-adjust-errors" @enderror required>
                         <option value="">Pilih akun</option>
                         @foreach ($accounts as $account)
                             <option value="{{ $account->id }}" @selected((is_string($selectedAccount) || is_int($selectedAccount)) && (string) $selectedAccount === (string) $account->id)>
@@ -34,7 +34,7 @@
                     </select>
                 </label>
                 <label>Tindakan
-                    <select name="action" @error('action') aria-invalid="true" @enderror required>
+                    <select name="action" @error('action') aria-invalid="true" aria-describedby="dxp-adjust-errors" @enderror required>
                         <option value="">Pilih tindakan</option>
                         <option value="credit" @selected(old('action') === 'credit')>Tambah</option>
                         <option value="debit" @selected(old('action') === 'debit')>Kurangi</option>
@@ -43,11 +43,11 @@
                 <label>Jumlah DXP
                     <input type="number" name="amount" min="1" max="{{ \App\Support\PointsDemo::MAX_BALANCE }}" step="1"
                         value="{{ is_scalar(old('amount')) ? old('amount') : '' }}"
-                        aria-describedby="dxp-amount-help" @error('amount') aria-invalid="true" @enderror required>
+                        aria-describedby="dxp-amount-help{{ $errors->has('amount') ? ' dxp-adjust-errors' : '' }}" @error('amount') aria-invalid="true" @enderror required>
                     <small id="dxp-amount-help" class="muted">Poin bulat, 1–{{ number_format(\App\Support\PointsDemo::MAX_BALANCE, 0, ',', '.') }} DXP.</small>
                 </label>
                 <label>Alasan
-                    <select name="reason" @error('reason') aria-invalid="true" @enderror required>
+                    <select name="reason" @error('reason') aria-invalid="true" aria-describedby="dxp-adjust-errors" @enderror required>
                         <option value="">Pilih alasan</option>
                         @foreach (\App\Support\PointsDemo::REASONS as $value => $label)
                             <option value="{{ $value }}" @selected(old('reason') === $value)>{{ $label }}</option>
