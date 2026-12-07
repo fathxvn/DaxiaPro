@@ -125,4 +125,4 @@ diff -u --label current --label feature \
   <(unzip -p "$received" "source/$file") <(git show "4c3b915:$file")
 ```
 
-The cPanel export allows source compatibility analysis to proceed. FTPS remains a separate deployment blocker until the provider confirms the secure endpoint and account directory. The export does not verify runtime, activation, proof access or checkout. [OPS-01 audit checkpoint](../audit/production-baseline-ops-01a.md)
+The requester confirmed explicit FTPS login and listing in the development directory on December 7. For source acquisition, the remaining FTPS dependency is an owner-confirmed mapping and read-only access to the allowlisted files in the active serving release. A source-only cPanel export provides the same comparison input without requiring FTPS access to production. If using the listed development ZIP as a candidate, verify its SHA-256 against the local copy before comparing it with the serving export. Runtime, activation, proof access and checkout require separate verification. [OPS-01 serving-source checkpoint](../audit/production-baseline-ops-01a.md#2026-12-07-serving-source-comparison-from-9e418b3)
