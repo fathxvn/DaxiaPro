@@ -2,6 +2,18 @@
 
 ## Interactive production FTPS
 
+Run the combined preflight and collection from a local terminal at the repository root with Python 3.11 or newer. Confirm the FTP account's directory is the production document root through the existing cPanel account mapping or hosting confirmation. The script checks the serving `index.php`, its Laravel targets and FTPS object types. It can suggest a theme from literal auth views. For a runtime-selected theme, enter the confirmed theme if known or keep the Bento candidate. Source bytes are screened in memory. The proposal contains paths and generic findings. Pattern screening cannot establish that a file is free of all sensitive content, and symlink checks depend on the types reported by the FTP server.
+
+```bash
+OPS_EXPORT=/home/fathan/workspace/backups/daxiapro-ops-01-source.GJIS5h6E
+python3 docs/operations/ops-01-source.py workflow "$OPS_EXPORT/REVIEW-PLAN.tsv" \
+  --staging "$OPS_EXPORT"
+```
+
+Enter the FTPS credentials at the prompts. At the approval prompt, use `VIEW` to read `REVIEW-PLAN.proposed.tsv` or `EDIT` to open it in your terminal editor. A `pending` row with `Passed automated screening` is eligible for collection. To exclude one, change it to `withheld` and give a non-sensitive reason. Other rows stay outside the capture. Enter `COLLECT` to approve the eligible rows, or press Enter to stop with the proposal alone. The next preflight refreshes that proposal. Exact paths outside the built-in candidates, such as site-specific migrations or P2P files, still require individual allowlist review. A completed collection uses the existing capture inventory and checksums.
+
+### Manual source selection
+
 The requester confirmed production authentication with exit code 0 and a source directory listing. Run collection from a local terminal at the repository root with Python 3.11 or newer. The collector connects to `203.175.8.12` on port 21 using explicit FTPS and validates `burangrang.iixcp.rumahweb.net` on both channels. Enter the production account name and password directly at the prompts. The password prompt disables echo. [Python FTPS reference](https://docs.python.org/3/library/ftplib.html#ftplib.FTP_TLS) · [FTP file metadata](https://www.rfc-editor.org/rfc/rfc3659.html#section-7)
 
 1. Confirm `daxiapro.com` serves `/home/daxm6284/public_html` in cPanel. View the actual `index.php` and serving rewrite rules. Resolve the Composer autoload and Laravel bootstrap paths to the same Laravel base and confirm the files shown in the FTP account correspond to that tree. Confirm the effective theme from approved hosting evidence and note the active release ID if available. Check the selected files and each parent directory for symlinks in File Manager. If the controller is indirect or points outside the account tree, use the [cPanel export](#download-from-the-serving-release) for the confirmed paths.
