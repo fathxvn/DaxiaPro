@@ -1,4 +1,46 @@
-# OPS-01 cPanel source export
+# OPS-01 serving source acquisition
+
+## Interactive production FTPS
+
+The requester confirmed production authentication with exit code 0 and a source directory listing. Run collection from a local terminal at the repository root with Python 3.11 or newer. The collector connects to `203.175.8.12` on port 21 using explicit FTPS and validates `burangrang.iixcp.rumahweb.net` on both channels. Enter the production account name and password directly at the prompts. The password prompt disables echo. [Python FTPS reference](https://docs.python.org/3/library/ftplib.html#ftplib.FTP_TLS) · [FTP file metadata](https://www.rfc-editor.org/rfc/rfc3659.html#section-7)
+
+1. Confirm `daxiapro.com` serves `/home/daxm6284/public_html` in cPanel. View the actual `index.php` and serving rewrite rules. Resolve the Composer autoload and Laravel bootstrap paths to the same Laravel base and confirm the files shown in the FTP account correspond to that tree. Confirm the effective theme from approved hosting evidence and note the active release ID if available. Check the selected files and each parent directory for symlinks in File Manager. If the controller is indirect or points outside the account tree, use the [cPanel export](#download-from-the-serving-release) for the confirmed paths.
+2. Create a local review plan. At the theme prompt, use the directory name established in step 1. The template includes the 21 paired paths, their active-theme equivalents, and the known auth, routing, dependency and DXP candidates.
+
+   ```bash
+   umask 077
+   export OPS_EXPORT="$HOME/workspace/backups/daxiapro-ops-01-source.GJIS5h6E"
+   mkdir -p -m 700 "$OPS_EXPORT"
+   read -r -p 'Reviewed active theme directory: ' OPS_THEME
+   (set -o noclobber; python3 docs/operations/ops-01-source.py template --theme "$OPS_THEME" \
+     > "$OPS_EXPORT/REVIEW-PLAN.tsv")
+   ```
+
+3. Review against the [file allowlist](#file-allowlist). In `REVIEW-PLAN.tsv`, change `pending` to `reviewed` only after confirming the exact path is in scope and clean, including configuration, package metadata, migrations and module manifests. Add exact paths for relevant migrations, native P2P source, directly included auth files and any other items discovered within the allowlist. Record why each additional path is needed. Use `absent` for confirmed missing paths, `inaccessible` for access failures, and `withheld` for exclusions. Add a brief non-sensitive note for each omission. If the Laravel base equals the document root, record the duplicate `.htaccess` row as `withheld` and review `public/.htaccess` as the serving copy. Leave unreviewed items `pending`. Exclude the separately hosted site, symlinks, environment files, backups, ZIP archives, storage, credentials, license data, production records and uploads.
+4. Run the download. Enter the absolute Laravel base resolved from the serving controller and the release ID if known. The collector checks the downloaded `index.php` mapping before retrieving any other file, sends retrieval requests for exact reviewed paths, and checks file type, size and UTC modification metadata. A transfer or metadata check that fails leaves a private partial directory without a completion receipt. If the server supplies insufficient metadata, use the cPanel file-by-file method.
+
+   ```bash
+   read -r -p 'Reviewed absolute Laravel base: ' OPS_LARAVEL_BASE
+   read -r -p 'Release ID, if known: ' OPS_RELEASE
+   python3 docs/operations/ops-01-source.py collect "$OPS_EXPORT/REVIEW-PLAN.tsv" \
+     --staging "$OPS_EXPORT" --laravel-base "$OPS_LARAVEL_BASE" \
+     --release "${OPS_RELEASE:-unknown}"
+   ```
+
+5. Set `OPS_CAPTURE` to the private directory printed by the collector. Check the November 29 source archive against its recorded SHA-256 and run the local comparison. The default development input is the independently found November 28 workstation ZIP. If the custodian confirms that the FTPS-listed ZIP is the intended candidate and supplies its SHA-256 independently, also pass `--development-sha256 DIGEST`. A current loose development tree needs a separate reviewed inventory and file hashes.
+
+   ```bash
+   read -r -p 'Completed capture directory: ' OPS_CAPTURE
+   (
+     set -euo pipefail
+     cd "$HOME/workspace/backups/daxiapro-2026-11-29"
+     awk '$2 == "daxiapro-before-deployment-2026-11-29.zip"' SHA256SUMS | sha256sum -c -
+   ) && python3 docs/operations/ops-01-source.py compare "$OPS_CAPTURE" && (
+     cd "$OPS_CAPTURE" && sha256sum -c SOURCE.SHA256SUMS && sha256sum -c EVIDENCE.SHA256SUMS
+   )
+   ```
+
+The comparison writes one row per planned path to `source-comparison.tsv`, with serving, November 29, workstation ZIP and feature `4c3b915` hashes where applicable. `EXPORT-NOTES.tsv`, `CAPTURE.txt` and `DEVELOPMENT-ZIP.txt` record provenance and scope. Keep the capture and reports in restricted local storage. Use the serving source to trace auth routes, theme and native P2P, and compare the paired financial preimages with the review base `90a0c61`. Effective runtime, activation and denial, proof access, checkout/accounting, and the guest-root redirect require their own evidence on the approved baseline.
 
 ## Download from the serving release
 
@@ -125,4 +167,4 @@ diff -u --label current --label feature \
   <(unzip -p "$received" "source/$file") <(git show "4c3b915:$file")
 ```
 
-The requester confirmed explicit FTPS login and listing in the development directory on December 7. For source acquisition, the remaining FTPS dependency is an owner-confirmed mapping and read-only access to the allowlisted files in the active serving release. A source-only cPanel export provides the same comparison input without requiring FTPS access to production. If using the listed development ZIP as a candidate, verify its SHA-256 against the local copy before comparing it with the serving export. Runtime, activation, proof access and checkout require separate verification. [OPS-01 serving-source checkpoint](../audit/production-baseline-ops-01a.md#2026-12-07-serving-source-comparison-from-9e418b3)
+The cPanel export provides the same serving-source input as the interactive production FTPS procedure. Record the provider-confirmed origin and the development candidate's provenance when interpreting the results. [OPS-01 serving-source checkpoint](../audit/production-baseline-ops-01a.md#2026-12-07-serving-source-comparison-from-9e418b3)
