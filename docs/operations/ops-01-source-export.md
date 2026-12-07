@@ -7,8 +7,10 @@ Run the combined preflight and collection from a local terminal at the repositor
 ```bash
 OPS_EXPORT=/home/fathan/workspace/backups/daxiapro-ops-01-source.GJIS5h6E
 python3 docs/operations/ops-01-source.py workflow "$OPS_EXPORT/REVIEW-PLAN.tsv" \
-  --staging "$OPS_EXPORT"
+  --staging "$OPS_EXPORT" --diagnostics
 ```
+
+Diagnostics report the FTPS command, account-relative path, and numeric reply for refusals and `LIST` results. The script requires exact Unix-style `LIST` entries for every path component because some servers report the symlink target’s type through `MLSD` and `MLST`. If `MLSD` is refused, the typed `LIST` supplies the directory evidence. A hidden candidate missing from `LIST` also gets a `LIST -a` check. If `MLST` cannot supply size or modification time, the script requires binary `SIZE` and UTC `MDTM`. Links and ambiguous types stop collection of the affected path. `NLST` provides names only and cannot verify file types.
 
 Enter the FTPS credentials at the prompts. At the approval prompt, use `VIEW` to read `REVIEW-PLAN.proposed.tsv` or `EDIT` to open it in your terminal editor. A `pending` row with `Passed automated screening` is eligible for collection. To exclude one, change it to `withheld` and give a non-sensitive reason. Other rows stay outside the capture. Enter `COLLECT` to approve the eligible rows, or press Enter to stop with the proposal alone. The next preflight refreshes that proposal. Exact paths outside the built-in candidates, such as site-specific migrations or P2P files, still require individual allowlist review. A completed collection uses the existing capture inventory and checksums.
 

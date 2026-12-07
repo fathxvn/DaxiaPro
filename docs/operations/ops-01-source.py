@@ -54,6 +54,12 @@ SOURCE_DIRS = {"app", "bootstrap", "config", "database", "modules", "packages",
 EXCLUDED = {"jaricentre.com", "storage", "cache", "caches", "logs", "sessions", "uploads",
             "upload", "proofs", "backups", "backup", "node_modules", "seeders", "factories",
             "dumps", "credentials", "secrets", "keys", "licenses", "install", "records"}
+MLS_FALLBACK_CODES = {"500", "501", "502", "504", "550"}
+FTP_MTIME = r"[0-9]{14}(?:\.[0-9]+)?"
+UNIX_LIST_ENTRY = re.compile(
+    r"([bcdlps-])[rwxstST-]{9}[+@.]? +[0-9]+ +[^\s]+ +[^\s]+ +[0-9]+(?:, +[0-9]+)? +"
+    r"[A-Za-z]{3} +[0-9]{1,2} +(?:[0-9]{2}:[0-9]{2}|[0-9]{4}) (.+)"
+)
 
 
 def utc_now():
@@ -146,27 +152,29 @@ def print_template(theme):
                 ((path, "pending", "") for path in sorted(template_paths(theme))))
 
 
-def front_controller_base(data, *, strict=False):
+def front_controller_base(data):
     """Recognize direct Laravel require paths without running any PHP."""
     source = data.decode("utf-8")
-    if strict:
-        tokens = re.compile(r"('(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\")|/\*.*?\*/|//[^\n]*|\#[^\n]*",
-                            re.DOTALL)
-        source = tokens.sub(lambda match: match[1] or re.sub(r"[^\n]", " ", match[0]), source)
+    tokens = re.compile(r"('(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\")|/\*.*?\*/|//[^\n]*|\#[^\n]*",
+                        re.DOTALL)
+    source = tokens.sub(lambda match: (match[1] if match[1] and "\n" not in match[1]
+                                      else re.sub(r"[^\n]", " ", match[0])), source)
     base_paths = []
     for entry in ("vendor/autoload.php", "bootstrap/app.php"):
-        expression = (rf"\brequire(?:_once)?\s+(?:(__DIR__)\s*\.\s*)?"
-                      rf"['\"](/[^'\"\r\n]*{re.escape(entry)})['\"]\s*;")
-        if strict:
-            expression = r"^[ \t]*(?:(?:\$[A-Za-z_]\w*|return)\s*(?:=\s*)?)?" + expression
+        suffix = "/" + entry
+        expression = (r"^[ \t]*(?:(?:\$[A-Za-z_]\w*\s*=\s*|return\s+))?"
+                      r"require(?:_once)?\s+(?:(__DIR__)\s*\.\s*)?"
+                      rf"(['\"])(/[^'\"\r\n]*{re.escape(entry)})\2\s*;")
         requirements = re.findall(expression, source, re.MULTILINE)
         if len(requirements) != 1:
-            raise ValueError(f"Review the serving {entry} require in cPanel before proceeding")
-        relative, target = requirements[0]
-        if strict and ".." in target.split("/"):
-            raise ValueError("The front controller uses a parent traversal. Verify its target in cPanel.")
-        resolved = posixpath.normpath(DOCUMENT_ROOT + target if relative else target)
-        base_paths.append(resolved.removesuffix("/" + entry))
+            raise ValueError(f"Could not verify a single literal serving {entry} require")
+        relative, _, target = requirements[0]
+        if ".." in target.split("/"):
+            raise ValueError(f"The serving {entry} require uses parent traversal")
+        if not target.endswith(suffix) or not safe_path(target[1:]):
+            raise ValueError(f"The serving {entry} require does not specify a safe literal path")
+        resolved = DOCUMENT_ROOT + target if relative else target
+        base_paths.append(resolved.removesuffix(suffix))
     base, bootstrap_base = base_paths
     if base != bootstrap_base:
         raise ValueError("The Composer and Laravel bootstrap paths point to different roots")
@@ -177,21 +185,12 @@ def front_controller_base(data, *, strict=False):
     return base
 
 
-def facts(ftp, path, kind):
-    response = ftp.sendcmd(f"MLST {path}")
-    lines = response.splitlines()
-    if len(lines) != 3 or not lines[1].startswith(" ") or not lines[1].split():
-        raise ValueError(f"Unexpected file metadata for {path}")
-    fields = dict(field.split("=", 1) for field in lines[1].split()[0].split(";") if field)
-    fields = {key.lower(): value for key, value in fields.items()}
-    if fields.get("type", "").lower() != kind:
-        raise ValueError(f"Expected FTP type {kind} for {path}")
-    if kind == "dir":
-        return fields
-    if (not fields.get("size", "").isdigit()
-            or not re.fullmatch(r"[0-9]{14}(\.[0-9]+)?", fields.get("modify", ""))):
-        raise ValueError(f"Expected a regular file with size and modification time for {path}")
-    return fields
+class SourceFTP(ftplib.FTP_TLS):
+    def putcmd(self, line):
+        # ftplib may issue TYPE or PASV before the requested data command.
+        command = line.split(" ", 1)[0]
+        self.command = line if line in {"TYPE A", "TYPE I", "LIST -a"} else command
+        super().putcmd(line)
 
 
 def session(username):
@@ -199,7 +198,7 @@ def session(username):
     password = getpass.getpass("Production FTPS password: ")
     if not password:
         raise ValueError("An interactive FTPS password is required")
-    ftp = ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=30)
+    ftp = SourceFTP(context=ssl.create_default_context(), timeout=30)
     try:
         ftp.connect(ADDRESS, 21)
         ftp.host = HOST  # Use the canonical name for certificate checks and SNI on both channels.
@@ -257,6 +256,7 @@ def collect(args):
     with session(interactive_username(args.staging)) as ftp:
         if ftp.pwd() != "/":
             raise ValueError("The account does not expose the confirmed document root as FTPS /")
+        inspector = SourceMetadata(ftp, args.diagnostics)
         started = utc_now()
         capture = Path(tempfile.mkdtemp(prefix="serving-", dir=args.staging))
         print(f"Private capture directory: {capture}", flush=True)
@@ -269,8 +269,8 @@ def collect(args):
             for part in server_path.split("/")[1:-1]:
                 parent += f"/{part}"
                 if parent not in directories:
-                    directories[parent] = facts(ftp, parent, "dir")
-            metadata = facts(ftp, server_path, "file")
+                    directories[parent] = inspector.facts(parent, "dir")
+            metadata = inspector.facts(server_path, "file")
             expected_size = int(metadata["size"])
             local = capture / "source" / path
             local.parent.mkdir(parents=True, exist_ok=True)
@@ -282,7 +282,7 @@ def collect(args):
                     checksum.update(block)
                     file.write(block)
 
-                ftp.retrbinary(f"RETR {server_path}", append)
+                inspector.request(server_path, ftp.retrbinary, f"RETR {server_path}", append)
                 if file.tell() != expected_size:
                     raise ValueError(f"Source size changed during transfer: {path}")
             hashes[path] = checksum.hexdigest()
@@ -311,50 +311,174 @@ def collect(args):
                 status = "acquired"
             inventory.append((path, absolute, modified, size, status, row["note"]))
 
+        inspector.listings.clear()
         for kind, initial in (("dir", directories), ("file", seen)):
             for path, before in initial.items():
-                if facts(ftp, path, kind) != before:
+                if inspector.facts(path, kind) != before:
                     raise ValueError(f"Source metadata changed during capture: {path}")
 
     save_capture(capture, inventory, hashes, started, base, args.release)
 
 
-class PathUnavailable(Exception):
-    def __init__(self, status, note):
+class PathUnavailable(ValueError):
+    def __init__(self, status, note, *, command=None, code=None, missing=False):
+        super().__init__(note)
         self.status = status
         self.note = note
+        self.command = command
+        self.code = code
+        self.missing = missing
+
+    def permits_fallback(self, command):
+        return self.command == command and self.code in MLS_FALLBACK_CODES
 
 
-def preflight_facts(ftp, path, kind, listings):
-    parent, name = posixpath.split(path)
-    if parent != "/":
-        preflight_facts(ftp, parent, "dir", listings)
-    try:
-        if parent not in listings:
-            entries = {}
-            for entry, metadata in ftp.mlsd(parent):
-                if entry in entries:
-                    raise PathUnavailable("inaccessible", "Ambiguous FTPS directory listing")
-                entries[entry] = metadata.get("type", "").lower()
-            listings[parent] = entries
-        listed = listings[parent].get(name)
+def mlsx_entry(line):
+    raw, _, name = line.partition(" ")
+    if not name or not raw.endswith(";"):
+        raise ValueError("Malformed MLS entry")
+    fields = {}
+    for field in raw[:-1].split(";"):
+        key, separator, value = field.partition("=")
+        key = key.lower()
+        if not separator or not key or key in fields:
+            raise ValueError("Malformed or duplicate MLS fact")
+        fields[key] = value
+    return name, fields
+
+
+class SourceMetadata:
+    def __init__(self, ftp, diagnostics):
+        self.ftp = ftp
+        self.diagnostics = diagnostics
+        self.listings = {}
+        self.cwd = "/"
+
+    def request(self, path, operation, *args):
+        try:
+            response = operation(*args)
+        except ftplib.Error as error:
+            reply = re.match(r"[1-5][0-9]{2}\b", str(error))
+            code = reply[0] if reply else None
+            command = self.ftp.command
+            note = f"FTPS {command} for {path}: {code or 'invalid reply'}"
+            if self.diagnostics:
+                print(note, file=sys.stderr, flush=True)
+            if isinstance(error, ftplib.error_perm):
+                missing = code == "550" and re.search(r"no such file|not found|does not exist",
+                                                       str(error), re.I)
+                raise PathUnavailable("inaccessible", note, command=command, code=code,
+                                      missing=missing) from None
+            raise ValueError(note) from None
+        return response
+
+    def listing(self, parent, command):
+        key = (parent, command)
+        if key in self.listings:
+            return self.listings[key]
+        if command != "MLSD" and self.cwd != parent:
+            self.cwd = None
+            self.request(parent, self.ftp.cwd, parent)
+            if self.request(parent, self.ftp.pwd) != parent:
+                raise ValueError(f"FTPS PWD did not confirm the LIST directory {parent}")
+            self.cwd = parent
+        lines = []
+        wire = f"MLSD {parent}" if command == "MLSD" else command
+        try:
+            response = self.request(parent, self.ftp.retrlines, wire, lines.append)
+        except PathUnavailable as error:
+            if command != "MLSD" or not error.permits_fallback("MLSD"):
+                raise
+            self.listings[key] = None
+            return None
+        if self.diagnostics and command != "MLSD":
+            print(f"FTPS {command} for {parent}: {response[:3]}", file=sys.stderr, flush=True)
+
+        entries = {}
+        for index, line in enumerate(lines):
+            if command == "MLSD":
+                try:
+                    name, fields = mlsx_entry(line)
+                except ValueError:
+                    raise PathUnavailable("inaccessible", f"Malformed FTPS MLSD listing for {parent}") from None
+                kind = fields.get("type", "").lower()
+                if kind in {"cdir", "pdir"}:
+                    continue
+            else:
+                if index == 0 and re.fullmatch(r"total +[0-9]+", line):
+                    continue
+                entry = UNIX_LIST_ENTRY.fullmatch(line)
+                if entry is None:
+                    raise PathUnavailable("inaccessible", f"Unrecognized FTPS LIST format for {parent}")
+                mode, name = entry.groups()
+                if mode == "l":
+                    name = name.partition(" -> ")[0]
+                kind = {"-": "file", "d": "dir"}.get(mode, mode)
+            if name in {".", ".."}:
+                continue
+            if not name or "/" in name or name in entries or any(ord(char) < 32 for char in name):
+                raise PathUnavailable("inaccessible", f"Ambiguous FTPS {command} listing for {parent}")
+            entries[name] = kind
+        self.listings[key] = entries
+        return entries
+
+    def facts(self, path, kind):
+        if not path.startswith("/") or not safe_path(path[1:]):
+            raise ValueError("FTPS path falls outside the approved tree")
+        parent, name = posixpath.split(path)
+        if parent != "/":
+            self.facts(parent, "dir")
+        machine_listing = self.listing(parent, "MLSD")
+        machine_type = machine_listing.get(name) if machine_listing is not None else None
+        # Some servers report the target's type in MLSD and MLST for a symlink.
+        listed = self.listing(parent, "LIST").get(name)
+        if listed is None and name.startswith("."):
+            listed = self.listing(parent, "LIST -a").get(name)
         if listed is not None and listed != kind:
-            raise PathUnavailable("withheld", "FTPS lists a link or unexpected object type")
-        metadata = facts(ftp, path, kind)
-    except ftplib.error_perm as error:
-        if (parent in listings and name not in listings[parent]
-                and re.match(r"550\b.*(?:no such file|not found|does not exist)", str(error), re.I)):
-            raise PathUnavailable("absent", "FTPS reports the path missing") from None
-        raise PathUnavailable("inaccessible", "FTPS refused metadata or directory listing") from None
-    except ValueError:
-        raise PathUnavailable("withheld", "FTPS metadata did not confirm a regular object") from None
-    if listed is None:
-        raise PathUnavailable("inaccessible", "Object type could not be verified in the parent listing")
-    return metadata
+            raise PathUnavailable("withheld", f"FTPS lists a link or unexpected object type for {path}")
+        if machine_type is not None and machine_type != kind:
+            raise PathUnavailable("withheld", f"FTPS MLSD lists a link or unexpected object type for {path}")
+        try:
+            response = self.request(path, self.ftp.sendcmd, f"MLST {path}")
+        except PathUnavailable as error:
+            if listed is None and machine_type is None and error.command == "MLST" and error.missing:
+                raise PathUnavailable("absent", f"{error.note} (path missing)") from None
+            if listed != kind or not error.permits_fallback("MLST"):
+                raise
+            fields = {"type": kind}
+        else:
+            lines = response.split("\n")
+            try:
+                if (len(lines) != 3 or not lines[0].startswith("250-")
+                        or not lines[1].startswith(" ") or not lines[2].startswith("250 ")):
+                    raise ValueError("Unexpected MLST response")
+                reported, fields = mlsx_entry(lines[1][1:])
+                if reported not in {name, path} or fields.get("type", "").lower() != kind:
+                    raise ValueError("MLST did not confirm the path and object type")
+            except ValueError:
+                raise PathUnavailable("withheld", f"FTPS MLST did not verify a regular {kind} at {path}") from None
+        if listed is None or (machine_listing is not None and machine_type is None):
+            raise PathUnavailable("inaccessible", f"No typed parent listing entry for {path}")
+        if kind == "file":
+            if "size" not in fields:
+                self.request(path, self.ftp.voidcmd, "TYPE I")
+                fields["size"] = self.file_fact(path, "SIZE", r"[0-9]+")
+            if "modify" not in fields:
+                fields["modify"] = self.file_fact(path, "MDTM", FTP_MTIME)
+            if not re.fullmatch(r"[0-9]+", fields["size"]) or not re.fullmatch(FTP_MTIME, fields["modify"]):
+                raise PathUnavailable("withheld", f"FTPS size or UTC modification time is invalid for {path}")
+        return fields
+
+    def file_fact(self, path, command, pattern):
+        response = self.request(path, self.ftp.sendcmd, f"{command} {path}")
+        match = re.fullmatch(rf"213 ({pattern})", response)
+        if match is None:
+            raise PathUnavailable("withheld", f"Malformed FTPS {command} metadata for {path}")
+        return match[1]
 
 
-def screened_source(ftp, path, listings, budget):
-    metadata = preflight_facts(ftp, path, "file", listings)
+def screened_source(inspector, path, budget):
+    metadata = inspector.facts(path, "file")
     size = int(metadata["size"])
     if size > min(MAX_PREFLIGHT_FILE, budget):
         raise PathUnavailable("withheld", "Exceeds the in-memory screening limit")
@@ -365,12 +489,9 @@ def screened_source(ftp, path, listings, budget):
             raise ValueError("FTPS file size changed during screening. Restart the workflow.")
         data.extend(block)
 
-    try:
-        ftp.retrbinary(f"RETR {path}", append)
-    except ftplib.error_perm:
-        raise PathUnavailable("inaccessible", "FTPS refused to read the file") from None
-    if len(data) != size or metadata != preflight_facts(ftp, path, "file", listings):
-        raise ValueError("FTPS file metadata changed during screening. Restart the workflow.")
+    inspector.request(path, inspector.ftp.retrbinary, f"RETR {path}", append)
+    if len(data) != size or metadata != inspector.facts(path, "file"):
+        raise ValueError(f"FTPS file metadata changed during screening for {path}. Restart the workflow.")
     try:
         source = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -447,13 +568,13 @@ def workflow(args):
         if input(f"Type CONFIRM to confirm this FTPS account maps to {DOCUMENT_ROOT}: ") != "CONFIRM":
             return
         started = utc_now()
-        listings = {}
+        inspector = SourceMetadata(ftp, args.diagnostics)
         try:
-            front = screened_source(ftp, "/index.php", listings, MAX_PREFLIGHT_TOTAL)
-            base = front_controller_base(front[0], strict=True)
+            front = screened_source(inspector, "/index.php", MAX_PREFLIGHT_TOTAL)
+            base = front_controller_base(front[0])
             prefix = base.removeprefix(DOCUMENT_ROOT)
             for entry in ("vendor/autoload.php", "bootstrap/app.php"):
-                preflight_facts(ftp, f"{prefix}/{entry}", "file", listings)
+                inspector.facts(f"{prefix}/{entry}", "file")
         except PathUnavailable as error:
             raise ValueError(f"Serving front controller or Laravel target: {error.note}") from None
         print(f"Serving index.php resolves Laravel to {base}")
@@ -472,7 +593,7 @@ def workflow(args):
                 return
             server_path = server_location(base, path).removeprefix(DOCUMENT_ROOT)
             try:
-                result = screened_source(ftp, server_path, listings, budget)
+                result = screened_source(inspector, server_path, budget)
             except PathUnavailable as error:
                 proposed[path] = (error.status, error.note)
             else:
@@ -505,7 +626,7 @@ def workflow(args):
         if not any(row["path"] == "public/index.php" and row["status"] == "reviewed" for row in rows):
             raise ValueError("Collection requires approval of the serving front controller")
 
-        listings.clear()
+        inspector.listings.clear()
         inventory = []
         hashes = {}
         for row in rows:
@@ -515,9 +636,9 @@ def workflow(args):
             if status == "reviewed":
                 data, metadata = screened[path]
                 try:
-                    current = preflight_facts(ftp, absolute.removeprefix(DOCUMENT_ROOT), "file", listings)
-                except PathUnavailable:
-                    raise ValueError(f"FTPS path could not be verified after approval: {path}") from None
+                    current = inspector.facts(absolute.removeprefix(DOCUMENT_ROOT), "file")
+                except PathUnavailable as error:
+                    raise ValueError(f"FTPS path could not be verified after approval: {error.note}") from None
                 if current != metadata:
                     raise ValueError(f"FTPS metadata changed after screening: {path}")
                 modified, size = metadata["modify"], metadata["size"]
@@ -608,10 +729,12 @@ def main():
     acquisition.add_argument("--staging", type=Path, required=True)
     acquisition.add_argument("--laravel-base", required=True)
     acquisition.add_argument("--release", default="unknown")
+    acquisition.add_argument("--diagnostics", action="store_true", help="show FTPS refusals and LIST results")
     interactive = commands.add_parser("workflow", help="screen FTPS source and collect after approval")
     interactive.add_argument("plan", type=Path, help="seed REVIEW-PLAN.tsv")
     interactive.add_argument("--staging", type=Path, required=True)
     interactive.add_argument("--release", default="unknown")
+    interactive.add_argument("--diagnostics", action="store_true", help="show FTPS refusals and LIST results")
     comparison = commands.add_parser("compare", help="verify a capture and compare local baselines")
     comparison.add_argument("capture", type=Path)
     backups = Path.home() / "workspace/backups"
