@@ -20,6 +20,20 @@ require __DIR__ . '/core/vendor/autoload.php';
 $app = require_once __DIR__ . '/core/bootstrap/app.php';
 """
 STAMP = "20261207101315"
+PUBLIC_FRONT = FRONT.replace(b"/core/", b"/../")
+ROOT_REWRITE = b"""<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTPS} off
+    RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule ^(.*)$ /public/$1 [L]
+</IfModule>
+"""
+PUBLIC_REWRITE = b"""RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [L]
+"""
 
 
 class FixtureFTP:
@@ -105,6 +119,19 @@ class SourceFTPS(unittest.TestCase):
         self.ftp = FixtureFTP()
         self.inspector = source.SourceMetadata(self.ftp, diagnostics=False)
 
+    def use_public_layout(self):
+        self.ftp.dirs = {"/public", "/public/assets", "/public/assets/json", "/vendor", "/bootstrap"}
+        self.ftp.files = {
+            "/.htaccess": ROOT_REWRITE,
+            "/public/.htaccess": PUBLIC_REWRITE,
+            "/public/index.php": PUBLIC_FRONT,
+            "/public/assets/json/modules.json": b"{}",
+            "/vendor/autoload.php": b"<?php // autoload",
+            "/bootstrap/app.php": b"<?php // bootstrap",
+            "/.env": b"APP_KEY=fixture",
+        }
+        self.ftp.refuse["MLST"] = "550"
+
     def test_both_mls_commands_refused_use_typed_list_binary_size_and_mdtm(self):
         self.inspector.diagnostics = True
         diagnostics = io.StringIO()
@@ -186,6 +213,87 @@ class SourceFTPS(unittest.TestCase):
                            FRONT.replace(b"require __DIR__", b"// require __DIR__")):
             with self.subTest(controller=controller), self.assertRaises(ValueError):
                 source.front_controller_base(controller)
+
+        self.assertEqual(source.front_controller_base(PUBLIC_FRONT, f"{source.DOCUMENT_ROOT}/public"),
+                         source.DOCUMENT_ROOT)
+        for target in (b"/../../", b"/../public/../", b"/core/../"):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                source.front_controller_base(PUBLIC_FRONT.replace(b"/../", target),
+                                             f"{source.DOCUMENT_ROOT}/public")
+
+    def test_public_layout_checks_both_rewrites_before_retrieving_controller(self):
+        self.use_public_layout()
+        for path in ("/.htaccess", "/public/.htaccess"):
+            with self.subTest(path=path):
+                original = self.ftp.files[path]
+                self.ftp.files[path] = original.replace(b"RewriteRule ^", b"# RewriteRule ^")
+                self.ftp.directory = "/"
+                self.ftp.commands.clear()
+                inspector = source.SourceMetadata(self.ftp, diagnostics=False)
+                with self.assertRaisesRegex(ValueError, f"rewrite in {path}"):
+                    source.serving_mapping(inspector, set())
+                self.assertNotIn("RETR /public/index.php", self.ftp.commands)
+                self.ftp.files[path] = original
+
+    def test_existing_root_index_link_does_not_trigger_public_layout(self):
+        self.use_public_layout()
+        self.ftp.files["/index.php"] = FRONT
+        self.ftp.links = {"/index.php"}
+        with self.assertRaisesRegex(ValueError, "link.* /index.php"):
+            source.serving_mapping(self.inspector, set())
+        self.assertFalse(any(command.startswith("RETR ") for command in self.ftp.commands))
+
+    def test_public_layout_rejects_links_and_requires_both_bootstrap_targets(self):
+        self.use_public_layout()
+        for path in ("/.htaccess", "/public", "/public/.htaccess", "/public/index.php", "/vendor"):
+            with self.subTest(path=path):
+                self.ftp.links = {path}
+                self.ftp.directory = "/"
+                self.ftp.commands.clear()
+                inspector = source.SourceMetadata(self.ftp, diagnostics=False)
+                with self.assertRaisesRegex(ValueError, f"link.*{path}"):
+                    source.serving_mapping(inspector, set())
+                self.assertNotIn(f"RETR {path}", self.ftp.commands)
+        self.ftp.links.clear()
+        self.ftp.directory = "/"
+        del self.ftp.files["/bootstrap/app.php"]
+        with self.assertRaisesRegex(ValueError, "MLST for /bootstrap/app.php"):
+            source.serving_mapping(self.inspector, set())
+
+    def test_public_layout_capture_uses_actual_locations_in_both_modes(self):
+        paths = {
+            ".htaccess": "/.htaccess",
+            "public/.htaccess": "/public/.htaccess",
+            "public/index.php": "/public/index.php",
+            "public/assets/json/modules.json": "/public/assets/json/modules.json",
+            "bootstrap/app.php": "/bootstrap/app.php",
+        }
+        for mode in ("workflow", "collect"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
+                self.ftp = FixtureFTP()
+                self.use_public_layout()
+                staging = Path(temp)
+                plan = staging / "REVIEW-PLAN.tsv"
+                with plan.open("w", encoding="utf-8") as file:
+                    source.write_table(file, source.PLAN_COLUMNS, ((path, "reviewed", "") for path in paths))
+                args = SimpleNamespace(plan=plan, staging=staging, diagnostics=False, release="fixture",
+                                       laravel_base=source.DOCUMENT_ROOT)
+                with (patch.object(source, "interactive_username", return_value="fixture"),
+                      patch.object(source, "session", return_value=contextlib.nullcontext(self.ftp)),
+                      patch.object(source, "template_paths", return_value=set(paths)),
+                      patch("builtins.input", side_effect=["CONFIRM", "", "COLLECT"]),
+                      contextlib.redirect_stdout(io.StringIO())):
+                    getattr(source, mode)(args)
+                capture, = staging.glob("serving-*")
+                rows = source.read_table(capture / "EXPORT-NOTES.tsv", source.INVENTORY_COLUMNS)
+                self.assertEqual({row["path"]: row["server_path"] for row in rows if row["status"] == "acquired"},
+                                 {path: source.DOCUMENT_ROOT + actual for path, actual in paths.items()})
+                self.assertIn(f"public_root={source.DOCUMENT_ROOT}/public", (capture / "CAPTURE.txt").read_text())
+                for path, actual in paths.items():
+                    self.assertEqual((capture / "source" / path).read_bytes(), self.ftp.files[actual])
+                self.assertEqual({command for command in self.ftp.commands if command.startswith("RETR ")},
+                                 {f"RETR {path}" for path in paths.values()})
+                self.assertNotIn("MLST /index.php", self.ftp.commands)
 
     def test_workflow_approval_saves_only_screened_source(self):
         for approval in ("", "COLLECT"):

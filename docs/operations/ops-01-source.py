@@ -152,7 +152,7 @@ def print_template(theme):
                 ((path, "pending", "") for path in sorted(template_paths(theme))))
 
 
-def front_controller_base(data):
+def front_controller_base(data, public_root=DOCUMENT_ROOT):
     """Recognize direct Laravel require paths without running any PHP."""
     source = data.decode("utf-8")
     tokens = re.compile(r"('(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\")|/\*.*?\*/|//[^\n]*|\#[^\n]*",
@@ -169,11 +169,13 @@ def front_controller_base(data):
         if len(requirements) != 1:
             raise ValueError(f"Could not verify a single literal serving {entry} require")
         relative, _, target = requirements[0]
-        if ".." in target.split("/"):
-            raise ValueError(f"The serving {entry} require uses parent traversal")
+        origin = public_root if relative else ""
+        if relative and public_root == f"{DOCUMENT_ROOT}/public" and target.startswith("/../"):
+            origin = DOCUMENT_ROOT
+            target = target.removeprefix("/..")
         if not target.endswith(suffix) or not safe_path(target[1:]):
             raise ValueError(f"The serving {entry} require does not specify a safe literal path")
-        resolved = DOCUMENT_ROOT + target if relative else target
+        resolved = origin + target
         base_paths.append(resolved.removesuffix(suffix))
     base, bootstrap_base = base_paths
     if base != bootstrap_base:
@@ -231,20 +233,20 @@ def interactive_username(staging):
     return username
 
 
-def server_location(base, path):
+def server_location(base, public_root, path):
     if path.startswith("public/"):
-        return f"{DOCUMENT_ROOT}/{path.removeprefix('public/')}"
+        return f"{public_root}/{path.removeprefix('public/')}"
     return f"{base}/{path}"
 
 
-def save_capture(capture, inventory, hashes, started, base, release):
+def save_capture(capture, inventory, hashes, started, base, public_root, release):
     with (capture / "EXPORT-NOTES.tsv").open("x", encoding="utf-8") as file:
         write_table(file, INVENTORY_COLUMNS, inventory)
     entries = "".join(f"{hashes[path]}  source/{path}\n" for path in sorted(hashes))
     (capture / "SOURCE.SHA256SUMS").write_text(entries, encoding="ascii")
     (capture / "CAPTURE.txt").write_text(
         f"started_utc={started}\nfinished_utc={utc_now()}\ndocument_root={DOCUMENT_ROOT}\n"
-        f"laravel_base={base}\nrelease={release}\n", encoding="utf-8")
+        f"laravel_base={base}\npublic_root={public_root}\nrelease={release}\n", encoding="utf-8")
     print(f"Captured {len(hashes)} reviewed files. SOURCE.SHA256SUMS and EXPORT-NOTES.tsv are ready.")
 
 
@@ -258,6 +260,12 @@ def collect(args):
             raise ValueError("The account does not expose the confirmed document root as FTPS /")
         inspector = SourceMetadata(ftp, args.diagnostics)
         started = utc_now()
+        reviewed = {row["path"] for row in rows if row["status"] == "reviewed"}
+        base, public_root, mapping = serving_mapping(inspector, {".htaccess", "public/.htaccess"} - reviewed)
+        if base != args.laravel_base.rstrip("/"):
+            raise ValueError("The downloaded front controller disagrees with the reviewed Laravel base")
+        print(f"Serving front controller {public_root}/index.php resolves Laravel to {base}", flush=True)
+
         capture = Path(tempfile.mkdtemp(prefix="serving-", dir=args.staging))
         print(f"Private capture directory: {capture}", flush=True)
         seen = {}
@@ -265,6 +273,15 @@ def collect(args):
         hashes = {}
 
         def download(path, server_path):
+            local = capture / "source" / path
+            local.parent.mkdir(parents=True, exist_ok=True)
+            if path in mapping:
+                data, seen[server_path] = mapping[path]
+                with local.open("xb") as file:
+                    file.write(data)
+                hashes[path] = digest(data)
+                return
+
             parent = ""
             for part in server_path.split("/")[1:-1]:
                 parent += f"/{part}"
@@ -272,8 +289,6 @@ def collect(args):
                     directories[parent] = inspector.facts(parent, "dir")
             metadata = inspector.facts(server_path, "file")
             expected_size = int(metadata["size"])
-            local = capture / "source" / path
-            local.parent.mkdir(parents=True, exist_ok=True)
             checksum = hashlib.sha256()
             with local.open("xb") as file:
                 def append(block):
@@ -287,26 +302,18 @@ def collect(args):
                     raise ValueError(f"Source size changed during transfer: {path}")
             hashes[path] = checksum.hexdigest()
             seen[server_path] = metadata
-            return local
-
-        front = download("public/index.php", "/index.php")
-        base = front_controller_base(front.read_bytes())
-        if base != args.laravel_base.rstrip("/"):
-            raise ValueError("The downloaded front controller disagrees with the reviewed Laravel base")
-        print(f"Front controller resolves Laravel to {base}", flush=True)
 
         inventory = []
         for row in rows:
             path = row["path"]
-            absolute = server_location(base, path)
+            absolute = server_location(base, public_root, path)
             server_path = absolute.removeprefix(DOCUMENT_ROOT)
             modified = size = ""
             status = row["status"]
             if status == "reviewed":
-                if path != "public/index.php":
-                    if server_path in seen:
-                        raise ValueError(f"Multiple reviewed paths map to {server_path}")
-                    download(path, server_path)
+                if server_path in seen:
+                    raise ValueError(f"Multiple reviewed paths map to {server_path}")
+                download(path, server_path)
                 modified, size = (seen[server_path][key] for key in ("modify", "size"))
                 status = "acquired"
             inventory.append((path, absolute, modified, size, status, row["note"]))
@@ -317,7 +324,7 @@ def collect(args):
                 if inspector.facts(path, kind) != before:
                     raise ValueError(f"Source metadata changed during capture: {path}")
 
-    save_capture(capture, inventory, hashes, started, base, args.release)
+    save_capture(capture, inventory, hashes, started, base, public_root, args.release)
 
 
 class PathUnavailable(ValueError):
@@ -501,6 +508,72 @@ def screened_source(inspector, path, budget):
     return data, metadata
 
 
+def verify_serving_rewrite(data, path):
+    """Check the supported Apache rewrite chain without interpreting arbitrary rules."""
+    lines = [re.sub(r"[ \t]+", " ", line.strip(" \t\r")) for line in data.decode("utf-8").split("\n")]
+    if any(line.endswith("\\") for line in lines):
+        raise ValueError(f"Could not verify the Laravel rewrite in {path}")
+    lines = [line for line in lines if line and not line.startswith("#")]
+    if lines[:1] == ["<IfModule mod_rewrite.c>"] and lines[-1:] == ["</IfModule>"]:
+        lines = lines[1:-1]
+    if path == "/.htaccess":
+        optional = (
+            ["RewriteCond %{HTTPS} off", "RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]"],
+        )
+        required = ["RewriteCond %{REQUEST_URI} !^/public/", "RewriteRule ^(.*)$ /public/$1 [L]"]
+    else:
+        negotiation = ["<IfModule mod_negotiation.c>", "Options -MultiViews -Indexes", "</IfModule>"]
+        if lines[:len(negotiation)] == negotiation:
+            lines = lines[len(negotiation):]
+        optional = (
+            ["DirectoryIndex index.php"],
+            ["RewriteCond %{HTTP:Authorization} .", "RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]"],
+            ["RewriteCond %{HTTP:x-xsrf-token} .", "RewriteRule .* - [E=HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-Token}]"],
+            ["RewriteCond %{REQUEST_FILENAME} !-d", "RewriteCond %{REQUEST_URI} (.+)/$",
+             "RewriteRule ^ %1 [L,R=301]"],
+        )
+        required = ["RewriteCond %{REQUEST_FILENAME} !-d", "RewriteCond %{REQUEST_FILENAME} !-f",
+                    "RewriteRule ^ index.php [L]"]
+    if lines[:1] == ["RewriteEngine On"]:
+        lines = lines[1:]
+        for block in optional:
+            if lines[:len(block)] == block:
+                lines = lines[len(block):]
+        if lines == required:
+            return
+    raise ValueError(f"Could not verify the Laravel rewrite in {path}")
+
+
+def serving_mapping(inspector, excluded):
+    public_root = DOCUMENT_ROOT
+    screened = {}
+    budget = MAX_PREFLIGHT_TOTAL
+    try:
+        machine_listing = inspector.listing("/", "MLSD") or {}
+        if "index.php" not in inspector.listing("/", "LIST") and "index.php" not in machine_listing:
+            public_root = f"{DOCUMENT_ROOT}/public"
+            for path in (".htaccess", "public/.htaccess"):
+                if path in excluded:
+                    raise ValueError(f"Verifying the public/ layout requires review access to {path}")
+                data, metadata = screened_source(inspector, f"/{path}", budget)
+                verify_serving_rewrite(data, f"/{path}")
+                screened[path] = data, metadata
+                budget -= len(data)
+
+        front_path = f"{public_root.removeprefix(DOCUMENT_ROOT)}/index.php"
+        front = screened_source(inspector, front_path, budget)
+        screened["public/index.php"] = front
+        base = front_controller_base(front[0], public_root)
+        if public_root != DOCUMENT_ROOT and base != DOCUMENT_ROOT:
+            raise ValueError("public/index.php does not resolve Laravel to the approved application root")
+        prefix = base.removeprefix(DOCUMENT_ROOT)
+        for entry in ("vendor/autoload.php", "bootstrap/app.php"):
+            inspector.facts(f"{prefix}/{entry}", "file")
+    except PathUnavailable as error:
+        raise ValueError(f"Serving mapping: {error.note}") from None
+    return base, public_root, screened
+
+
 def theme_from_auth(screened):
     themes = set()
     for path in AUTH_HANDLERS:
@@ -569,29 +642,23 @@ def workflow(args):
             return
         started = utc_now()
         inspector = SourceMetadata(ftp, args.diagnostics)
-        try:
-            front = screened_source(inspector, "/index.php", MAX_PREFLIGHT_TOTAL)
-            base = front_controller_base(front[0])
-            prefix = base.removeprefix(DOCUMENT_ROOT)
-            for entry in ("vendor/autoload.php", "bootstrap/app.php"):
-                inspector.facts(f"{prefix}/{entry}", "file")
-        except PathUnavailable as error:
-            raise ValueError(f"Serving front controller or Laravel target: {error.note}") from None
-        print(f"Serving index.php resolves Laravel to {base}")
+        excluded = {path for path, row in seed.items() if row["status"] == "withheld"}
+        base, public_root, mapping = serving_mapping(inspector, excluded)
+        print(f"Serving front controller {public_root}/index.php resolves Laravel to {base}")
 
-        screened = {"public/index.php": front}
-        proposed = {"public/index.php": ("pending", "Passed automated screening")}
-        budget = MAX_PREFLIGHT_TOTAL - len(front[0])
+        screened = mapping.copy()
+        proposed = {path: ("pending", "Passed automated screening") for path in mapping}
+        budget = MAX_PREFLIGHT_TOTAL - sum(len(data) for data, _ in mapping.values())
 
         def screen(path):
             nonlocal budget
-            if seed.get(path, {}).get("status") == "withheld":
+            if path in excluded:
                 proposed[path] = ("withheld", "Withheld in the seed plan")
                 return
-            if path == ".htaccess" and base == DOCUMENT_ROOT:
+            if path == ".htaccess" and base == public_root:
                 proposed[path] = ("withheld", "Duplicate of the serving public/.htaccess")
                 return
-            server_path = server_location(base, path).removeprefix(DOCUMENT_ROOT)
+            server_path = server_location(base, public_root, path).removeprefix(DOCUMENT_ROOT)
             try:
                 result = screened_source(inspector, server_path, budget)
             except PathUnavailable as error:
@@ -609,7 +676,7 @@ def workflow(args):
         else:
             print("FTPS could not identify the effective theme from static auth source. Bento stays a candidate.")
         override = input("Enter the confirmed theme directory if known, or press Enter: ").strip()
-        allowed = template_paths("bento") | template_paths(override or theme or "bento")
+        allowed = template_paths("bento") | template_paths(override or theme or "bento") | mapping.keys()
         print("Checking candidate paths and screening source in memory.", flush=True)
         for path in sorted(allowed - proposed.keys()):
             screen(path)
@@ -631,9 +698,9 @@ def workflow(args):
         hashes = {}
         for row in rows:
             path, status, note = (row[column] for column in PLAN_COLUMNS)
-            absolute = server_location(base, path)
+            absolute = server_location(base, public_root, path)
             modified = size = ""
-            if status == "reviewed":
+            if status == "reviewed" or path in mapping:
                 data, metadata = screened[path]
                 try:
                     current = inspector.facts(absolute.removeprefix(DOCUMENT_ROOT), "file")
@@ -641,6 +708,7 @@ def workflow(args):
                     raise ValueError(f"FTPS path could not be verified after approval: {error.note}") from None
                 if current != metadata:
                     raise ValueError(f"FTPS metadata changed after screening: {path}")
+            if status == "reviewed":
                 modified, size = metadata["modify"], metadata["size"]
                 hashes[path] = digest(data)
                 status = "acquired"
@@ -653,7 +721,7 @@ def workflow(args):
         local.parent.mkdir(parents=True, exist_ok=True)
         with local.open("xb") as file:
             file.write(screened[path][0])
-    save_capture(capture, inventory, hashes, started, base, args.release)
+    save_capture(capture, inventory, hashes, started, base, public_root, args.release)
 
 
 def zip_hash(archive, path):
