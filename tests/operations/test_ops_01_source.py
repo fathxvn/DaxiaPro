@@ -295,6 +295,35 @@ class SourceFTPS(unittest.TestCase):
                                  {f"RETR {path}" for path in paths.values()})
                 self.assertNotIn("MLST /index.php", self.ftp.commands)
 
+    def test_auth_review_plan_excludes_financial_and_demo_paths(self):
+        paths = source.auth_template_paths("active_theme")
+        self.assertTrue(set(source.AUTH_HANDLERS) <= paths)
+        self.assertTrue(all(source.source_path(path) for path in paths))
+        self.assertIn("resources/views/templates/active_theme/blades/user/auth/register.blade.php", paths)
+        self.assertIn("vendor/composer/installed.json", paths)
+        self.assertFalse(any("deposit" in path.lower() or "dxp" in path.lower() for path in paths))
+        with self.assertRaises(ValueError):
+            source.auth_template_paths("../bento")
+
+    def test_capture_verification_rejects_a_changed_inventory_size_or_source(self):
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()):
+            capture = Path(temp)
+            index = capture / "source/public/index.php"
+            index.parent.mkdir(parents=True)
+            index.write_bytes(FRONT)
+            hashes = {"public/index.php": source.digest(FRONT)}
+            source.save_capture(capture,
+                                [("public/index.php", "/index.php", STAMP, len(FRONT), "acquired", "")],
+                                hashes, "fixture", source.DOCUMENT_ROOT, source.DOCUMENT_ROOT, "fixture")
+            self.assertEqual(source.verify_capture(capture)[1], hashes)
+
+            index.write_bytes(b"!" + FRONT[1:])
+            with self.assertRaisesRegex(ValueError, "do not match SOURCE.SHA256SUMS"):
+                source.verify_capture(capture)
+            index.write_bytes(FRONT + b"\n")
+            with self.assertRaisesRegex(ValueError, "Invalid capture size"):
+                source.verify_capture(capture)
+
     def test_workflow_approval_saves_only_screened_source(self):
         for approval in ("", "COLLECT"):
             with self.subTest(approval=approval), tempfile.TemporaryDirectory() as temp:

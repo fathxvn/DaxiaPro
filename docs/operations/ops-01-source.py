@@ -147,9 +147,26 @@ user/deposits/payments/nowpayments
     return paths
 
 
-def print_template(theme):
+def auth_template_paths(theme):
+    if not re.fullmatch(THEME_NAME, theme):
+        raise ValueError("Enter the reviewed theme directory name")
+    paths = ROOT_FILES | set(AUTH_HANDLERS) | set("""
+public/index.php public/.htaccess bootstrap/app.php routes/web.php routes/user.php
+app/Http/Controllers/Front/HomeController.php app/Http/Controllers/Admin/Auth/LoginController.php
+app/Http/Middleware/OtpVerified.php app/Models/User.php app/Models/Admin.php
+app/Helpers/Utils.php app/Helpers/Email.php config/auth.php config/site.php
+vendor/composer/installed.json
+""".split())
+    paths.update(f"resources/views/templates/{theme}/blades/{view}.blade.php" for view in
+                 ("user/auth/login", "user/auth/register", "user/auth/otp", "layouts/auth",
+                  "partials/notifications"))
+    return paths
+
+
+def print_template(theme, scope):
+    paths = auth_template_paths(theme) if scope == "auth" else template_paths(theme)
     write_table(sys.stdout, PLAN_COLUMNS,
-                ((path, "pending", "") for path in sorted(template_paths(theme))))
+                ((path, "pending", "") for path in sorted(paths)))
 
 
 def front_controller_base(data, public_root=DOCUMENT_ROOT):
@@ -730,11 +747,13 @@ def zip_hash(archive, path):
     return digest(archive.read(path))
 
 
-def compare(args):
-    capture = args.capture
-    if not (capture / "CAPTURE.txt").is_file():
+def verify_capture(capture):
+    receipt_files = [capture / name for name in ("CAPTURE.txt", "EXPORT-NOTES.tsv", "SOURCE.SHA256SUMS")]
+    if capture.is_symlink() or any(path.is_symlink() or not path.is_file() for path in receipt_files):
         raise ValueError("Use a completed FTPS capture")
     rows = read_table(capture / "EXPORT-NOTES.tsv", INVENTORY_COLUMNS)
+    if any(row["status"] not in {"acquired", "absent", "inaccessible", "withheld", "pending"} for row in rows):
+        raise ValueError("Unknown capture status in EXPORT-NOTES.tsv")
     acquired = {row["path"] for row in rows if row["status"] == "acquired"}
     if "public/index.php" not in acquired:
         raise ValueError("The capture is missing the serving front controller")
@@ -747,10 +766,23 @@ def compare(args):
     present = {path.relative_to(source).as_posix() for path in files if path.is_file()}
     if acquired != present:
         raise ValueError("The inventory and acquired file paths differ")
+    for row in rows:
+        if row["status"] != "acquired":
+            continue
+        if (not re.fullmatch(r"[0-9]+", row["bytes"])
+                or (source / row["path"]).stat().st_size != int(row["bytes"])
+                or not re.fullmatch(FTP_MTIME, row["ftp_mtime_utc"])):
+            raise ValueError(f"Invalid capture size or UTC timestamp for {row['path']}")
     serving = {path: digest((source / path).read_bytes()) for path in sorted(acquired)}
     expected = "".join(f"{sha256}  source/{path}\n" for path, sha256 in serving.items())
     if expected != (capture / "SOURCE.SHA256SUMS").read_text(encoding="ascii"):
         raise ValueError("The acquired files do not match SOURCE.SHA256SUMS")
+    return rows, serving
+
+
+def compare(args):
+    capture = args.capture
+    rows, serving = verify_capture(capture)
     with args.development.open("rb") as file:
         dev_digest = hashlib.file_digest(file, "sha256").hexdigest()
     if args.development_sha256 and dev_digest != args.development_sha256.lower():
@@ -783,7 +815,7 @@ def compare(args):
     (capture / "EVIDENCE.SHA256SUMS").write_text(
         "".join(f"{digest((capture / path).read_bytes())}  {path}\n" for path in evidence),
         encoding="ascii")
-    print(f"Compared {len(acquired)} verified source files. Development provenance: {provenance}.")
+    print(f"Compared {len(serving)} verified source files. Development provenance: {provenance}.")
 
 
 def main():
@@ -792,6 +824,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     template = commands.add_parser("template", help="print a pending review plan")
     template.add_argument("--theme", required=True)
+    template.add_argument("--scope", choices=("all", "auth"), default="all")
     acquisition = commands.add_parser("collect", help="collect exact reviewed paths by explicit FTPS")
     acquisition.add_argument("plan", type=Path)
     acquisition.add_argument("--staging", type=Path, required=True)
@@ -803,6 +836,8 @@ def main():
     interactive.add_argument("--staging", type=Path, required=True)
     interactive.add_argument("--release", default="unknown")
     interactive.add_argument("--diagnostics", action="store_true", help="show FTPS refusals and LIST results")
+    verification = commands.add_parser("verify", help="verify a completed local capture without running comparisons")
+    verification.add_argument("capture", type=Path)
     comparison = commands.add_parser("compare", help="verify a capture and compare local baselines")
     comparison.add_argument("capture", type=Path)
     backups = Path.home() / "workspace/backups"
@@ -813,11 +848,14 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "template":
-            print_template(args.theme)
+            print_template(args.theme, args.scope)
         elif args.command == "collect":
             collect(args)
         elif args.command == "workflow":
             workflow(args)
+        elif args.command == "verify":
+            rows, serving = verify_capture(args.capture)
+            print(f"Verified {len(serving)} source files across {len(rows)} inventory paths.")
         else:
             compare(args)
     except (ftplib.Error, getpass.GetPassWarning) as error:

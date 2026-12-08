@@ -20,16 +20,27 @@ class LocalAuthTest extends LocalMysqlTestCase
         $email = $username.'@example.test';
         $password = Str::random(32);
 
-        $this->get(route('user.register'))->assertOk();
-        $this->get(route('user.login'))->assertOk();
+        $this->get('/')->assertRedirect(route('user.login'));
+        $this->head('/')->assertRedirect(route('user.login'));
+        $this->get(route('user.register'))->assertOk()
+            ->assertSee('action="'.route('user.register-validate').'"', false)
+            ->assertSee('name="username"', false);
+        $this->get(route('user.login'))->assertOk()
+            ->assertSee('action="'.route('user.login.validate').'"', false)
+            ->assertSee('name="username"', false);
         $this->get(route('user.account.profile'))->assertRedirect(route('user.login'));
 
-        $this->postJson(route('user.register-validate'), [
-            'username' => $username,
+        $registration = [
+            'first_name' => 'Fixture',
+            'last_name' => 'Member',
             'email' => $email,
             'password' => $password,
             'password_confirmation' => $password,
-        ])->assertOk()->assertJsonPath('status', 'success')->assertSessionHas('register_info.otp_id');
+        ];
+        $this->postJson(route('user.register-validate'), $registration)
+            ->assertUnprocessable()->assertJsonValidationErrors('username');
+        $this->postJson(route('user.register-validate'), $registration + ['username' => $username])
+            ->assertOk()->assertJsonPath('status', 'success')->assertSessionHas('register_info.otp_id');
         $this->assertDatabaseMissing('users', ['username' => $username]);
         Mail::assertSent(EmailVerification::class, fn ($mail) => $mail->hasTo($email));
 
@@ -42,6 +53,11 @@ class LocalAuthTest extends LocalMysqlTestCase
 
         $this->postJson(route('user.logout'))->assertOk();
         $this->assertGuest('web');
+        $this->postJson(route('user.register-validate'), [
+            ...$registration, 'username' => $username, 'email' => 'duplicate-'.$email,
+        ])->assertUnprocessable()->assertJsonValidationErrors('username');
+        $this->postJson(route('user.login.validate'), ['password' => $password])
+            ->assertUnprocessable()->assertJsonValidationErrors('username');
         $this->postJson(route('user.login.validate'), ['username' => $username, 'password' => 'invalid'])
             ->assertUnprocessable();
         $this->assertGuest('web');
@@ -54,6 +70,7 @@ class LocalAuthTest extends LocalMysqlTestCase
 
         $this->postJson(route('user.login.otp.validate'), ['otp_code' => session('login_otp_code')])
             ->assertOk()->assertJsonPath('status', 'success');
+        $this->get('/')->assertOk();
         $this->get(route('user.dashboard'))->assertOk()->assertSee('Exchange rates are temporarily unavailable.');
         $this->get(route('user.account.profile'))->assertOk()->assertSee($username);
         $this->get(route('user.transactions'))->assertOk();
@@ -93,11 +110,13 @@ class LocalAuthTest extends LocalMysqlTestCase
 
     public function test_offline_routes_stop_before_dispatching_workers_or_payments(): void
     {
+        config(['dxp.demo_enabled' => false]);
         Artisan::shouldReceive('call')->never();
         $this->mock(NowpaymentController::class)->shouldReceive('onHold')->never();
         Http::fake([]);
 
         $this->get('/')->assertRedirect(route('user.login'));
+        $this->get('/user/dxp')->assertNotFound();
         $this->get('/utils/cronjob')->assertNotFound();
         $this->get(route('user.trading.futures'))->assertNotFound();
         $this->postJson(route('api.v1.webhooks.nowpayments.deposit', ['transaction_reference' => 'local-test']))

@@ -58,6 +58,35 @@ The requester confirmed production authentication with exit code 0 and a source 
 
 The comparison writes one row per planned path to `source-comparison.tsv`, with serving, November 29, workstation ZIP and feature `4c3b915` hashes where applicable. `EXPORT-NOTES.tsv`, `CAPTURE.txt` and `DEVELOPMENT-ZIP.txt` record provenance and scope. Keep the capture and reports in restricted local storage. Use the serving source to trace auth routes, theme and native P2P, and compare the paired financial preimages with the review base `90a0c61`. Effective runtime, activation and denial, proof access, checkout/accounting, and the guest-root redirect require their own evidence on the approved baseline.
 
+### Targeted authentication follow-up
+
+Use the existing `collect` mode after private File Manager review of the withheld paths. It reads only the exact reviewed paths and the files required to establish the serving mapping. Use the prior capture for existing evidence and keep the follow-up in its own private staging directory.
+
+```bash
+umask 077
+OPS_AUTH_STAGE=$(mktemp -d "$HOME/workspace/backups/daxiapro-ops-01-auth.XXXXXXXX")
+read -r -p 'Confirmed effective theme directory: ' OPS_THEME
+python3 docs/operations/ops-01-source.py template --scope auth --theme "$OPS_THEME" \
+  > "$OPS_AUTH_STAGE/REVIEW-PLAN.tsv"
+```
+
+The printed plan starts with every path pending. Mark a file `reviewed` after confirming its source is in scope and safe to export. In the `public/` layout, review both rewrite files and `public/index.php`. Record actual absence separately from access failures. Add exact paths for directly referenced auth source discovered during private review. Configuration and metadata containing sensitive values stay withheld. Credentials go directly into the existing terminal prompts.
+
+```bash
+read -r -p 'Verified absolute Laravel base: ' OPS_LARAVEL_BASE
+read -r -p 'Release ID, if known: ' OPS_RELEASE
+python3 docs/operations/ops-01-source.py collect "$OPS_AUTH_STAGE/REVIEW-PLAN.tsv" \
+  --staging "$OPS_AUTH_STAGE" --laravel-base "$OPS_LARAVEL_BASE" \
+  --release "${OPS_RELEASE:-unknown}"
+read -r -p 'Completed auth follow-up directory: ' OPS_AUTH_CAPTURE
+python3 docs/operations/ops-01-source.py verify "$OPS_AUTH_CAPTURE"
+```
+
+- Record the effective `site.template` value, release identity and how the host determined the value for the serving web worker. A repository default, static asset prefix or source config file alone leaves the effective theme open. Keep raw environment and cached configuration files private.
+- For dependency metadata, record the serving PHP/FPM version and applicable extension presence, direct runtime requirements, and the installed production package names, versions and non-sensitive source references. Keep URLs, credentials and other configuration values private. If `composer.lock` is unavailable, use the installed inventory for the as-served comparison and record the lockfile status separately.
+- For `users.username`, record the type and length, nullability, uniqueness and collation, plus a counts-only indication of existing accounts without usernames or affected by the proposed username rules. Verify current email verification and OTP policy, and determine how existing users without usernames retain access before switching the serving form. Omit account rows and identifiers.
+- Tie the new capture to the applicable serving release before combining it with earlier preimages. Compare overlapping front controller, rewrite, bootstrap and route hashes. Review any changed overlap before applying a patch. Keep the auth patch limited to the verified member controllers and active theme views, plus the root route and its middleware. Assembly and tests use isolated dummy accounts and capture no production records.
+
 ## Download from the serving release
 
 1. In **cPanel → File Manager → Settings**, select the DaxiaPro document root, `/home/daxm6284/public_html`, and enable **Show Hidden Files**. Use **View** to follow the serving rewrite rules to the front controller, then locate the Laravel base path it loads. Record both paths and the export date, time zone and release/build ID if shown. If the front controller points outside the document root, follow only its confirmed application path. [cPanel File Manager](https://docs.cpanel.net/cpanel/files/file-manager/)
