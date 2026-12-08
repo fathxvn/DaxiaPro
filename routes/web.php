@@ -4,12 +4,13 @@ use App\Http\Controllers\Front\CapitalInstrumentController;
 use App\Http\Controllers\Front\HomeController;
 use App\Http\Controllers\Front\SectorController;
 use App\Http\Controllers\Front\SelfTradingController;
+use App\Http\Middleware\RedirectHomeGuests;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
 
 
-Route::get('/', [HomeController::class, 'index'])->name('home');
+Route::get('/', [HomeController::class, 'index'])->middleware(RedirectHomeGuests::class)->name('home');
 Route::get('investment-plans', [HomeController::class, 'investmentPlans'])->name('investment-plans');
 Route::name('sectors.')->prefix('sectors')->group(function () {
     $sectors = config('sectors');

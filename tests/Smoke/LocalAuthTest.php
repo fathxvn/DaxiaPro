@@ -97,7 +97,7 @@ class LocalAuthTest extends LocalMysqlTestCase
         $this->mock(NowpaymentController::class)->shouldReceive('onHold')->never();
         Http::fake([]);
 
-        $this->get('/')->assertOk()->assertSee('Market data is temporarily unavailable.');
+        $this->get('/')->assertRedirect(route('user.login'));
         $this->get('/utils/cronjob')->assertNotFound();
         $this->get(route('user.trading.futures'))->assertNotFound();
         $this->postJson(route('api.v1.webhooks.nowpayments.deposit', ['transaction_reference' => 'local-test']))

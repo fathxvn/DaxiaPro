@@ -99,4 +99,61 @@ The [interactive FTPS runbook](../operations/ops-01-source-export.md#interactive
 
 A local fixture verified direct and absolute controller mappings, rejection of a bootstrap path outside the account, excluded paths, symlink and metadata change handling, omission statuses, byte comparisons against the preserved archives and Git, and rejection of tampered source and a wrong development ZIP digest. The source and evidence manifests passed checksum verification for the fixture. Production authentication and connectivity audits were not rerun. There is no completed production capture at this checkpoint.
 
+## 2026-12-09 serving-source comparison from `f9f6a14`
+
+The supplied capture ran from 10:51 to 10:54 UTC on December 7. Verified the 52 source digests, exact inventory membership, recorded file sizes, timestamp format, regular files, owner-only permissions, and the generated evidence manifest. The November 29 archive matched its recorded digest. The capture records the release ID as unknown. The local checksums protect the acquired bytes. Release provenance and effective runtime state need separate evidence.
+
+| Baseline compared with the 52 acquired files | Byte matches | Different | Missing in comparison baseline |
+| --- | ---: | ---: | ---: |
+| November 29 verified historical archive | 49 | 3 | 0 |
+| Feature source at `4c3b915` | 14 | 36 | 2 |
+| November 28 workstation ZIP, supplementary comparison | 48 | 3 | 1 |
+
+The matrix accounts for all 89 planned paths. Twenty were withheld by content screening and seventeen could not be read. No missing serving path was confirmed absent. The private capture directory contains `source-comparison.tsv` and `financial-preimage-comparison.tsv`. The workstation ZIP still needs a custodian digest or a reviewed current development inventory before it can stand for the loose development tree.
+
+### Authentication, root redirect and native P2P
+
+- The three differences from the verified historical archive are the Bento member login and registration views and `app/Http/Middleware/OtpVerified.php`. The login view submits `email` to `user.login.validate`. Registration uses email, omits username, and changes the response flow according to email verification. These two source files account for the fields observed in the existing public form evidence. The captured routes still bind the named actions to the existing member auth controllers. Their serving implementations were withheld, so the input validation, lookup logic, compatibility with existing accounts and the timing relative to reactivation remain open.
+- The serving OTP middleware applies the enabled OTP policy without the feature copy's exception for members without email. Keep the serving auth forms, handlers and OTP policy together. Determine the treatment of older accounts privately before reconciling these files. The license patch also depends on private controller, entitlement and install status evidence.
+- The captured `routes/web.php` exactly matches the feature preimage and sends `/` to `HomeController::index`. The local candidate adds route middleware to that route only. A guest on both session guards gets a direct redirect to `user.login`. A member or admin session still reaches the existing controller. An OTP-pending member still faces OTP enforcement on protected routes. The route hunk applied cleanly to the capture and worked with a rebuilt route cache in the isolated rehearsal. Hosted behavior remains open.
+- The captured module manifest lists `p2p_transfer_module`. The captured routes contain no native P2P binding. The trading-account transfer action scopes both sides to the signed-in member's own trading accounts. Native member-to-member P2P remains unverified. Privately trace the member dashboard, profile and trading-account views, their included navigation and forms, and any owner-identified module manifest or route provider. If a route is found, review its recipient lookup, transfer and posting implementation, history, authorization and schema. Keep DXP dummy-only and disabled by default.
+
+### Paired Deposit and Accounting
+
+Nine of the 21 [paired runtime paths](deposit-f3-a.md#selective-runtime-manifest) were acquired. Against the F7 preimage `90a0c61`, three are exact matches and five differ only in line endings. The only content conflict is `app/Http/Controllers/User/DepositController.php`. The serving file is byte-identical to `8fbd8d5` and predates the earlier checkout validation, ownership, disabled-method and sorting safeguards. Merging the cumulative changes from `8fbd8d5` to `702e424` against the nine captured files yields the reviewed final content on every path after newline normalization. This resolves the observed source conflict in rehearsal. The withheld admin settings Deposit controller still needs its own preimage check for the gateway-history safeguard.
+
+Nine paired files are withheld and three prospective helper/service additions are inaccessible. The isolated copy used reviewed Git versions for those twelve paths and used local dependencies, schema and dummy fixtures. It passed checkout, proof, provider-hold and Accounting regression tests. Compatibility of the twelve serving paths, applied schema, installed packages, legacy balance writers, static proof exposure and browser behavior requires effective hosting evidence before integration.
+
+### Runtime conflicts
+
+- The captured root rewrite, `public/.htaccess` and `public/index.php` identify the source-level route into the Laravel application. The root rewrite to `public/` is conditional on `%{HTTPS} off`. Confirm the effective HTTPS vhost and front-controller mapping with the host before relying on a Laravel redirect for HTTPS `/`. Keep both rewrite files in the hosting review. The source configuration defines local private storage and a separately linked public disk. The effective paths, worker permissions, web aliases and CDN proof serving remain open.
+- Captured `bootstrap/app.php` registers `routes/utils.php`, including public maintenance handlers that dispatch cache, storage-link and scheduler commands. The feature bootstrap removes this group and adds isolated development and DXP wiring. In the private rehearsal, removing only the captured utility group passed the existing maintenance-denial regression. Review that isolated removal with the owner and confirm the intended CLI scheduler and deployment procedure before any hosting change. Check the effective config, route, view and OPcache state, including any host cache paths that differ from the feature defaults.
+
+### Remaining private review
+
+The following 20 exact paths were withheld. Review them privately and record approved hashes, sanitized configuration/package metadata, or the reason for continued withholding.
+
+| Area | Withheld paths |
+| --- | --- |
+| Auth and activation | `app/Http/Controllers/User/Auth/{LoginController,RegisterController}.php`, `app/Http/Controllers/Admin/Auth/LoginController.php`, `app/Http/Controllers/Admin/Settings/ActivationController.php`, `app/Models/{User,Admin}.php`, `resources/views/templates/bento/blades/admin/auth/otp.blade.php` |
+| Deposit and Accounting controllers and provider | `app/Http/Controllers/Admin/{DepositController,TransactionController,UserController}.php`, `app/Http/Controllers/Admin/Settings/DepositController.php`, `app/Services/NowpaymentService.php` |
+| Deposit and Accounting views under `resources/views/templates/bento/blades/` | `admin/deposits/{index,view}.blade.php`, `admin/transactions.blade.php`, `admin/users/detail.blade.php`, `user/deposits/general.blade.php` |
+| Dependency metadata | `composer.json`, `composer.lock`, `vendor/composer/installed.json` |
+
+The 17 inaccessible paths need an existence decision from the owner or host. They include `app/Services/{ActivationSettings,DepositApproval,PointsDemoLedger}.php`, `app/Support/{DepositCheckout,DepositProof,PointsDemo}.php`, `app/Http/Controllers/PointsDemoController.php`, `app/Http/Middleware/{AuthorizePointsDemo,EnsurePointsDemoAvailable}.php`, `config/dxp.php`, `routes/dxp.php` and `resources/views/dxp/{history,layout,member,operator,p2p,unauthorized}.blade.php`. The paired candidate needs a confirmed unused path or a reviewed preimage for each of its three additions.
+
+For items outside the original plan, prioritize `config/site.php`, `app/Http/Controllers/Front/HomeController.php`, `app/Http/Controllers/User/{AccountController,DashboardController}.php`, and the active theme equivalents of `user/account/profile.blade.php`, `user/dashboard.blade.php` and `user/trading/account.blade.php`. Follow only directly referenced balance/profile partials, module providers, auth includes and relevant migrations. Obtain redacted effective package and schema metadata, approved proof inventory and origin/alias/CDN evidence, and licensed activation and denial evidence with the existing install binding preserved.
+
+### Acceptance status
+
+| OPS-01 criterion | Result |
+| --- | --- |
+| Verified baseline and runtime | Reviewed source verified. Effective PHP/FPM, HTTPS routing, storage, cache and worker permissions remain open. |
+| Authentication, activation and denial | Email-view drift and OTP source difference confirmed. The deployed handlers, release history, signed-in behavior and license checks remain open. |
+| Anonymous proof denial, authorized reads and file compatibility | Dummy guarded reads and format and size checks passed locally. Live origin, aliases, CDN, inventory and authorized retrieval remain open. |
+| Browser checkout and Accounting | Nine available preimages reconciled and paired fixture tests passed. Private preimages, installed platform and schema, and sanctioned browser fixtures remain open. |
+| Guest root | Local GET and HEAD redirect, member and admin homepage behavior and the OTP gate passed. Effective hosting verification remains open. |
+
+The offline PHP 8.4 SQLite suites passed on the Git candidate (27 tests, 338 assertions) and on the private rehearsal using captured source where available (29 tests, 349 assertions). Both reported four existing PHPUnit deprecations. Five focused checks against a rebuilt route cache passed with 30 assertions. The isolated MySQL root and offline-guard smoke test passed with 12 assertions. The private rehearsal omitted the legacy maintenance route group and used Git source for withheld or inaccessible runtime files. OPS-01 stays **Blocked**. Review references remain [draft PR #4](https://github.com/fathxvn/DaxiaPro/pull/4) and [PR #5](https://github.com/fathxvn/DaxiaPro/pull/5).
+
 **OPS-01 remains Blocked. Integration remains NO-GO.** The verified serving baseline and effective PHP, routes, cache, storage and permissions depend on the local capture and hosting metadata. Auth and licensed activation, proof URL denial and authorized reads, browser checkout and accounting with approved fixtures, and the guest-root redirect with existing authenticated and OTP behavior remain open. Current review references are [Deposit and DXP PR #4](https://github.com/fathxvn/DaxiaPro/pull/4) and [license verification PR #5](https://github.com/fathxvn/DaxiaPro/pull/5).
