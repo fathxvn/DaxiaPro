@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import warnings
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from zipfile import ZipFile
@@ -217,11 +218,17 @@ class SourceFTP(ftplib.FTP_TLS):
         super().putcmd(line)
 
 
-def session(username):
+def interactive_password():
     warnings.simplefilter("error", getpass.GetPassWarning)
     password = getpass.getpass("Production FTPS password: ")
     if not password:
         raise ValueError("An interactive FTPS password is required")
+    return password
+
+
+def session(username, password=None):
+    if password is None:
+        password = interactive_password()
     ftp = SourceFTP(context=ssl.create_default_context(), timeout=30)
     try:
         ftp.connect(ADDRESS, 21)
@@ -349,6 +356,10 @@ def collect(args):
     save_capture(capture, inventory, hashes, started, base, public_root, args.release)
 
 
+class FTPConnectionClosed(ValueError):
+    pass
+
+
 class PathUnavailable(ValueError):
     def __init__(self, status, note, *, command=None, code=None, missing=False):
         super().__init__(note)
@@ -393,6 +404,8 @@ class SourceMetadata:
             note = f"FTPS {command} for {path}: {code or 'invalid reply'}"
             if self.diagnostics:
                 print(note, file=sys.stderr, flush=True)
+            if code == "421":
+                raise FTPConnectionClosed(note) from None
             if isinstance(error, ftplib.error_perm):
                 missing = code == "550" and re.search(r"no such file|not found|does not exist",
                                                        str(error), re.I)
@@ -782,28 +795,75 @@ def write_reviewed_capture(args, inventory, hashes, screened, started, base, pub
     save_capture(capture, inventory, hashes, started, base, public_root, args.release)
 
 
-def review_source(inspector, absolute, path, budget):
-    try:
-        data, metadata = read_source(inspector, absolute.removeprefix(DOCUMENT_ROOT), budget)
-        findings, blocked = source_findings(data)
-    except PathUnavailable as error:
-        print(f"{path} — {error.note}", flush=True)
-        return None, error.status, error.note
+class ReviewApprovals:
+    def __init__(self, staging, scope):
+        self.directory = staging / ".targeted-approvals"
+        self.directory.mkdir(mode=0o700, exist_ok=True)
+        if (self.directory.is_symlink() or not self.directory.is_dir()
+                or self.directory.stat().st_uid != os.getuid() or self.directory.stat().st_mode & 0o077):
+            raise ValueError("Use a private targeted approval directory owned by the operator")
+        self.scope = scope
 
+    def record(self, path):
+        key = digest(f"{self.scope}/{path}".encode())
+        return self.directory / f"{key}.tsv"
+
+    def approved(self, path, checksum):
+        record = self.record(path)
+        if record.is_symlink():
+            raise ValueError("A targeted approval record is a link")
+        if not record.exists():
+            return False
+        if not record.is_file() or record.stat().st_uid != os.getuid() or record.stat().st_mode & 0o077:
+            raise ValueError("A targeted approval record is not private")
+        contents = record.read_text(encoding="ascii")
+        if not re.fullmatch(rf"{re.escape(path)}\t[0-9a-f]{{64}}\n", contents):
+            raise ValueError(f"Invalid targeted approval record for {path}")
+        return contents == f"{path}\t{checksum}\n"
+
+    def save(self, path, checksum):
+        with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", dir=self.directory, delete=False) as file:
+            temporary = Path(file.name)
+            try:
+                file.write(f"{path}\t{checksum}\n")
+                file.flush()
+                os.fsync(file.fileno())
+                file.close()
+                temporary.replace(self.record(path))
+            finally:
+                temporary.unlink(missing_ok=True)
+
+
+def review_source(absolute, path, findings):
     print(f"\n{path}", flush=True)
     for finding in findings:
         print(f"  {finding}")
-    if blocked:
-        print("Withheld by a blocking screening rule. Provide sanitized metadata separately.")
-        return None, "withheld", "Blocked by content screening"
     if not findings:
         print("No automated screening findings.")
     print(f"Inspect the entire file privately in File Manager at {absolute}.")
     print("Approve only if the exact file is safe to capture without credentials, private values or records.")
     approval = f"APPROVE {path}"
-    if input(f"Type {approval} after inspection, or press Enter to withhold: ").strip() != approval:
-        return None, "withheld", "Private per-file approval was not supplied"
-    return (data, metadata), "acquired", "Approved individually after private inspection and screening"
+    return input(f"Type {approval} after inspection, or press Enter to withhold: ").strip() == approval
+
+
+def run_targeted_ftps(connect, diagnostics, public_root, operation):
+    for attempt in range(3):
+        try:
+            with closing(connect()) as ftp:
+                inspector = SourceMetadata(ftp, diagnostics)
+                if inspector.request("/", ftp.pwd) != "/":
+                    raise ValueError("The account does not expose its document root as FTPS /")
+                confirm_reference_public_root(inspector, public_root)
+                operation(inspector)
+                return
+        except FTPConnectionClosed:
+            pass
+        except ftplib.error_temp as error:
+            if not re.match(r"421\b", str(error)):
+                raise
+        if attempt < 2:
+            print("FTPS returned 421. Reconnecting with verified TLS.", flush=True)
+    raise FTPConnectionClosed("FTPS returned 421 on three attempts. Run the same command to resume.")
 
 
 def targeted_workflow(args):
@@ -840,16 +900,21 @@ def targeted_workflow(args):
             verify_serving_rewrite(saved[path], f"/{path}")
 
     print(f"Targeted review covers {len(rows)} paths, including {len(reused)} already captured.", flush=True)
-    with session(interactive_username(args.staging)) as ftp:
-        if ftp.pwd() != "/":
-            raise ValueError("The account does not expose its document root as FTPS /")
-        if input(f"Type CONFIRM to confirm this FTPS account maps to {DOCUMENT_ROOT}: ") != "CONFIRM":
-            return
-        started = utc_now()
-        inspector = SourceMetadata(ftp, args.diagnostics)
-        confirm_reference_public_root(inspector, public_root)
+    username = interactive_username(args.staging)
+    if input(f"Type CONFIRM to confirm this FTPS account maps to {DOCUMENT_ROOT}: ") != "CONFIRM":
+        return
+    password = interactive_password()
+    started = utc_now()
+    scope = "\n".join((HOST, ADDRESS, DOCUMENT_ROOT, base, public_root,
+                        *(reference_hashes[path] for path in sorted(anchors))))
+    approvals = ReviewApprovals(args.staging, scope)
+    screened = {}
+    candidates = {}
+    unavailable = {}
+    budget = MAX_PREFLIGHT_TOTAL
 
-        screened = {}
+    def scan(inspector):
+        nonlocal budget
         for path in sorted(reused):
             prior = reference[path]
             absolute = server_location(base, public_root, path)
@@ -859,34 +924,69 @@ def targeted_workflow(args):
                 raise ValueError(f"Serving metadata changed since the reference capture: {path}")
             screened[path] = (saved[path], current)
 
-        inventory = []
-        budget = MAX_PREFLIGHT_TOTAL
         for row in rows:
-            path, status, note = (row[column] for column in PLAN_COLUMNS)
+            path = row["path"]
+            if path not in active or path in reused or path in candidates or path in unavailable:
+                continue
+            if path == ".htaccess" and base == public_root:
+                unavailable[path] = ("withheld", "Duplicate of the serving public/.htaccess")
+                continue
             absolute = server_location(base, public_root, path)
-            modified = size = ""
-            if path in reused:
-                status, note = "acquired", "Reused verified reference bytes with matching serving metadata"
-            elif path in active:
-                if path == ".htaccess" and base == public_root:
-                    status, note = "withheld", "Duplicate of the serving public/.htaccess"
-                else:
-                    result, status, note = review_source(inspector, absolute, path, budget)
-                    if result is not None:
-                        screened[path] = result
-                        budget -= len(result[0])
-            if status == "acquired":
-                metadata = screened[path][1]
-                modified, size = metadata["modify"], metadata["size"]
-            inventory.append((path, absolute, modified, size, status, note))
+            try:
+                data, metadata = read_source(inspector, absolute.removeprefix(DOCUMENT_ROOT), budget)
+                findings, blocked = source_findings(data)
+            except PathUnavailable as error:
+                print(f"{path} — {error.note}", flush=True)
+                unavailable[path] = (error.status, error.note)
+                continue
+            if blocked:
+                print(f"\n{path}\n  " + "\n  ".join(findings), flush=True)
+                print("Withheld by a blocking screening rule. Provide sanitized metadata separately.")
+                unavailable[path] = ("withheld", "Blocked by content screening")
+                continue
+            candidates[path] = (data, metadata, findings)
+            budget -= len(data)
 
-        inspector.listings.clear()
-        confirm_reference_public_root(inspector, public_root)
+    def validate(inspector):
         for path, (_, metadata) in screened.items():
             server_path = server_location(base, public_root, path).removeprefix(DOCUMENT_ROOT)
             if inspector.facts(server_path, "file") != metadata:
                 raise ValueError(f"Serving metadata changed during review: {path}")
 
+    def connect():
+        return session(username, password)
+
+    run_targeted_ftps(connect, args.diagnostics, public_root, scan)
+    print("FTPS connection closed for private review.", flush=True)
+    inventory = []
+    for row in rows:
+        path, status, note = (row[column] for column in PLAN_COLUMNS)
+        absolute = server_location(base, public_root, path)
+        modified = size = ""
+        if path in reused:
+            status, note = "acquired", "Reused verified reference bytes with matching serving metadata"
+        elif path in unavailable:
+            status, note = unavailable[path]
+        elif path in candidates:
+            data, metadata, findings = candidates[path]
+            checksum = digest(data)
+            if approvals.approved(path, checksum):
+                print(f"Reused private approval after SHA-256 verification for {path}", flush=True)
+                status, note = "acquired", "Reused individual approval after checksum revalidation"
+            elif review_source(absolute, path, findings):
+                approvals.save(path, checksum)
+                print(f"Saved private approval for {path}", flush=True)
+                status, note = "acquired", "Approved individually after private inspection and screening"
+            else:
+                status, note = "withheld", "Private per-file approval was not supplied"
+            if status == "acquired":
+                screened[path] = (data, metadata)
+        if status == "acquired":
+            metadata = screened[path][1]
+            modified, size = metadata["modify"], metadata["size"]
+        inventory.append((path, absolute, modified, size, status, note))
+
+    run_targeted_ftps(connect, args.diagnostics, public_root, validate)
     hashes = {path: digest(data) for path, (data, _) in screened.items()}
     write_reviewed_capture(args, inventory, hashes, screened, started, base, public_root)
 

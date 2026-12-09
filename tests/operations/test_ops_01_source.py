@@ -3,6 +3,7 @@ import ftplib
 import importlib.util
 import io
 import posixpath
+import ssl
 import tempfile
 import unittest
 from pathlib import Path
@@ -48,6 +49,15 @@ class FixtureFTP:
         self.extra_list_lines = ()
         self.refuse = {"MLSD": "502", "MLST": "500"}
         self.commands = []
+        self.connected = False
+
+    def connect(self, username, password):
+        self.directory = "/"
+        self.connected = True
+        return self
+
+    def close(self):
+        self.connected = False
 
     def run(self, line):
         self.commands.append(line)
@@ -358,7 +368,8 @@ class SourceFTPS(unittest.TestCase):
             paths = ("composer.json", "composer.lock", "config/site.php")
             args = self.targeted_args(staging, paths)
             with (patch.object(source, "interactive_username", return_value="fixture"),
-                  patch.object(source, "session", return_value=contextlib.nullcontext(self.ftp)),
+                  patch.object(source, "interactive_password", return_value="fixture-password"),
+                  patch.object(source, "session", side_effect=self.ftp.connect),
                   patch("builtins.input", side_effect=["CONFIRM", "APPROVE composer.json", "COLLECT"]) as prompts):
                 source.targeted_workflow(args)
 
@@ -384,7 +395,8 @@ class SourceFTPS(unittest.TestCase):
             args = self.targeted_args(Path(temp), ("composer.json",))
             self.ftp.files["/public/index.php"] += b"\n"
             with (patch.object(source, "interactive_username", return_value="fixture"),
-                  patch.object(source, "session", return_value=contextlib.nullcontext(self.ftp)),
+                  patch.object(source, "interactive_password", return_value="fixture-password"),
+                  patch.object(source, "session", side_effect=self.ftp.connect),
                   patch("builtins.input", return_value="CONFIRM"),
                   self.assertRaisesRegex(ValueError, "metadata changed since the reference capture")):
                 source.targeted_workflow(args)
@@ -398,17 +410,117 @@ class SourceFTPS(unittest.TestCase):
             args = self.targeted_args(Path(temp), ("composer.json",))
 
             def approve(prompt):
+                self.assertFalse(self.ftp.connected)
                 if "APPROVE composer.json" in prompt:
                     self.ftp.files["/composer.json"] += b"\n"
                     return "APPROVE composer.json"
                 return "CONFIRM"
 
             with (patch.object(source, "interactive_username", return_value="fixture"),
-                  patch.object(source, "session", return_value=contextlib.nullcontext(self.ftp)),
+                  patch.object(source, "interactive_password", return_value="fixture-password"),
+                  patch.object(source, "session", side_effect=self.ftp.connect),
                   patch("builtins.input", side_effect=approve),
                   self.assertRaisesRegex(ValueError, "metadata changed during review")):
                 source.targeted_workflow(args)
             self.assertEqual(list(Path(temp).glob("serving-*")), [])
+
+    def test_targeted_421_reconnect_resumes_after_the_last_successful_download(self):
+        self.use_public_layout()
+        self.ftp.dirs.add("/app")
+        self.ftp.files.update({"/composer.json": b"{}", "/app/User.php": b"<?php // fixture"})
+        sendcmd = self.ftp.sendcmd
+        failed = False
+
+        def refuse_once(command):
+            nonlocal failed
+            if command == "MLST /app" and not failed:
+                failed = True
+                raise ftplib.error_temp("421 fixture private server text")
+            return sendcmd(command)
+
+        def approve(prompt):
+            self.assertFalse(self.ftp.connected)
+            if prompt.startswith("Type APPROVE "):
+                return prompt.removeprefix("Type ").split(" after inspection", 1)[0]
+            return "CONFIRM"
+
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as output:
+            args = self.targeted_args(Path(temp), ("composer.json", "app/User.php"))
+            with (patch.object(source, "interactive_username", return_value="fixture"),
+                  patch.object(source, "interactive_password", return_value="fixture-password") as password,
+                  patch.object(source, "session", side_effect=self.ftp.connect) as connect,
+                  patch.object(self.ftp, "sendcmd", side_effect=refuse_once),
+                  patch("builtins.input", side_effect=approve)):
+                source.targeted_workflow(args)
+            self.assertTrue(failed)
+            self.assertEqual(connect.call_count, 3)
+            password.assert_called_once_with()
+            self.assertEqual([c for c in self.ftp.commands if c.startswith("RETR ")],
+                             ["RETR /composer.json", "RETR /app/User.php"])
+            self.assertIn("Reconnecting with verified TLS", output.getvalue())
+            self.assertNotIn("fixture private server text", output.getvalue())
+
+    def test_targeted_reconnect_does_not_retry_tls_verification_failures(self):
+        with patch.object(source, "session", side_effect=ssl.SSLCertVerificationError("fixture")) as connect:
+            with self.assertRaises(ssl.SSLCertVerificationError):
+                source.run_targeted_ftps(connect, False, source.DOCUMENT_ROOT, self.fail)
+            connect.assert_called_once_with()
+
+    def test_targeted_approvals_survive_failed_final_validation_and_require_matching_bytes(self):
+        self.use_public_layout()
+        self.ftp.files.update({"/composer.json": b'{"v":1}', "/composer.lock": b"{}"})
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as output:
+            staging = Path(temp)
+            args = self.targeted_args(staging, ("composer.json", "composer.lock"))
+            sendcmd = self.ftp.sendcmd
+            records = staging / ".targeted-approvals"
+
+            def fail_final_validation(command):
+                if command == "MLST /composer.lock" and len(list(records.glob("*.tsv"))) == 2:
+                    raise ftplib.error_temp("421 fixture private server text")
+                return sendcmd(command)
+
+            def approve_first_run(prompt):
+                self.assertFalse(self.ftp.connected)
+                if "APPROVE composer.lock" in prompt:
+                    self.assertEqual(len(list(records.glob("*.tsv"))), 1)
+                    return "APPROVE composer.lock"
+                if "APPROVE composer.json" in prompt:
+                    return "APPROVE composer.json"
+                return "CONFIRM"
+
+            with (patch.object(source, "interactive_username", return_value="fixture"),
+                  patch.object(source, "interactive_password", return_value="fixture-password"),
+                  patch.object(source, "session", side_effect=self.ftp.connect) as connect):
+                with (patch.object(self.ftp, "sendcmd", side_effect=fail_final_validation),
+                      patch("builtins.input", side_effect=approve_first_run),
+                      self.assertRaisesRegex(source.FTPConnectionClosed, "three attempts")):
+                    source.targeted_workflow(args)
+                self.assertEqual(connect.call_count, 4)
+                self.assertEqual(list(staging.glob("serving-*")), [])
+                self.assertEqual(len(list(records.glob("*.tsv"))), 2)
+                for record in records.glob("*.tsv"):
+                    self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+                    self.assertNotIn("fixture-password", record.read_text())
+                self.assertEqual(records.stat().st_mode & 0o777, 0o700)
+
+                # Composer metadata keeps the same size and mtime in the fixture.
+                self.ftp.files["/composer.json"] = b'{"v":2}'
+                self.ftp.commands.clear()
+                with patch("builtins.input", side_effect=["CONFIRM", "APPROVE composer.json"]) as prompts:
+                    source.targeted_workflow(args)
+                self.assertEqual(prompts.call_count, 2)
+                self.assertIn("APPROVE composer.json", prompts.call_args.args[0])
+
+            self.assertEqual([c for c in self.ftp.commands if c.startswith("RETR ")],
+                             ["RETR /composer.json", "RETR /composer.lock"])
+            self.assertIn("Reused private approval after SHA-256 verification for composer.lock", output.getvalue())
+            capture, = staging.glob("serving-*")
+            rows, hashes = source.verify_capture(capture)
+            self.assertEqual(hashes["composer.json"], source.digest(b'{"v":2}'))
+            self.assertEqual(hashes["composer.lock"], source.digest(b"{}"))
+            self.assertEqual(next(row["note"] for row in rows if row["path"] == "composer.lock"),
+                             "Reused individual approval after checksum revalidation")
 
     def test_workflow_approval_saves_only_screened_source(self):
         for approval in ("", "COLLECT"):
