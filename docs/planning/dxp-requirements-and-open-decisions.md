@@ -134,8 +134,17 @@ After sign-off, the proposed acceptance work is to verify one immutable posting 
 - Approve the member-facing disclosure, including rate period and basis, effective date, change notices, applicable terms, and any risks or conditions. Have qualified legal and compliance reviewers confirm the product classification, relevant jurisdictions, permitted claims and required disclosures. Obtain owner sign-off on funding and operational feasibility before any posting design.
 - Review how this requirement would relate to the existing investment plans, position terms and scheduler only after the intended scope is confirmed. Financial return calculation and activation stay outside this item while requirements are unresolved. [Existing investment flow evidence](../audit/financial-architecture-review.md)
 
-## Next independent local DXP task
+## Consolidated owner decision gate
 
-Prioritize DXP-07 keyboard access to the shared horizontally scrollable member and operator history table. The existing wrapper handles overflow but has no explicit keyboard focus or accessible name. Check narrow layouts with synthetic rendered views, make the scroll region reachable and identifiable by keyboard where overflow occurs, and verify the existing fixture views preserve member and operator column visibility and pagination. This can use the shared Blade partial and existing fixture coverage without exercising live accounts or changing ledger behavior. DXP stays disabled by default.
+Local synthetic implementations and defensive checks are complete where stated in Project 5. The following owner decisions are the remaining gates; no financial behavior or activation is authorized by this brief.
 
-DXP-04 valuation and display policy await owner decisions. DXP-06 role, reversal and retention rules still need sign-off before extending the dummy operator flow. DXP-08 integration still requires version-matched native P2P source and approved transfer policy. Existing fixture results cover the current behavior of those items.
+| Project items | Decisions or evidence required before further work |
+| --- | --- |
+| DXP-01 / DXP-02 | Confirm whether email is required, MFA and recovery for accounts without email, and the hosted browser/compatibility baseline. |
+| DXP-03 | Approve USDT network and provider contract, callback authentication/replay/retry behavior, and late/partial/disputed/refunded-payment reconciliation. Provide the authorized host evidence for proof denial and paired Deposit/Accounting acceptance. |
+| DXP-04 | Approve DXP units and limits, USD display semantics and any valuation/rounding relationship, and reconciliation with existing balance writers. |
+| DXP-05 / DXP-06 / DXP-07 | Approve role separation and authorization, reasons/evidence, limits and precision, second approval, reversal rules, immutable audit visibility/retention, and operator/member scope. USD adjustments remain held. DXP-06 synthetic validation-error browser focus and DXP-07 history keyboard access are verified locally. |
+| DXP-08 | Supply version-matched native P2P source; decide public recipient identity and enumeration protections, transfer precision/limits, confirmation, reversal/dispute policy, and required compliance/product approval. |
+| DXP-09 | Define what ROI means, its calculation basis and period, estimate versus payable status, effective dates and treatment of existing positions, authorization/history, member disclosures, legal/compliance requirements, and funding feasibility. |
+
+Until the relevant decisions and evidence are supplied, stop feature implementation at the existing non-monetary, synthetic boundary. Keep DXP disabled by default; do not activate gateways, settlement, financial adjustments, transfers, or return calculations.
