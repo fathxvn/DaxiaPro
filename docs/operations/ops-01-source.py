@@ -34,20 +34,25 @@ AUTH_HANDLERS = (
     "app/Http/Controllers/User/Auth/LoginController.php",
     "app/Http/Controllers/User/Auth/RegisterController.php",
 )
-SENSITIVE_SOURCE = re.compile(r"""
-    -----BEGIN[ ](?:[A-Z]+[ ])*PRIVATE[ ]KEY-----
-    | https?://[^\s/'"@]+:[^\s/'"@]+@
-    | \b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16}|sk_live_[A-Za-z0-9]{12,})\b
-    | \b(?:Bearer|Basic)[ \t]+[A-Za-z0-9+/_.=-]{16,}
-    | ['"]?(?:[\w.-]*[_-])?(?:password|passwd|secret|token|(?:api|app|private|access|license)[_-]?key|
-        license(?:[_-]?(?:code|binding))?|purchase[_-]?code|email|phone|account[_-]?number)
-        ['"]?\s*(?:=>|=(?!=)|:)\s*['"][^'"\r\n]+['"]
-    | \b(?:INSERT\s+INTO|COPY\s+[^\n]+\s+FROM\s+stdin)\b
-    | \b(?:phpmyadmin SQL Dump|MySQL dump|PostgreSQL database dump)\b
-    | \b(?:mysql|pgsql|postgres(?:ql)?|redis|mongodb(?:\+srv)?)://[^\s'"<>]+
-    | https?://[^\s/'"]+(?:\.internal|\.local)(?:[/:\s'"<>]|$)
-    | [\?&](?:access_token|api_key|secret|password|signature)=[^&\s'"<>]+
-""", re.IGNORECASE | re.VERBOSE)
+BLOCKED_SOURCE = (
+    ("private key header", r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"),
+    ("URL with embedded credentials", r"https?://[^\s/'\"@]+:[^\s/'\"@]+@"),
+    ("known access-key or token format",
+     r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16}|sk_live_[A-Za-z0-9]{12,})\b"),
+    ("authorization header value", r"\b(?:Bearer|Basic)[ \t]+[A-Za-z0-9+/_.=-]{16,}"),
+    ("database dump or data statement",
+     r"\b(?:INSERT\s+INTO|COPY\s+[^\n]+\s+FROM\s+stdin|phpmyadmin SQL Dump|MySQL dump|PostgreSQL database dump)\b"),
+    ("database connection URI", r"\b(?:mysql|pgsql|postgres(?:ql)?|redis|mongodb(?:\+srv)?)://[^\s'\"<>]+"),
+    ("internal or local hostname in URL", r"https?://[^\s/'\"]+(?:\.internal|\.local)(?:[/:\s'\"<>]|$)"),
+    ("credential or signature in URL query", r"[?&](?:access_token|api_key|secret|password|signature)=[^&\s'\"<>]+"),
+)
+REVIEW_SOURCE = (
+    ("quoted literal for a credential-like field",
+     r"""['"]?(?:[\w.-]*[_-])?(?:password|passwd|secret|token|(?:api|app|private|access|license)[_-]?key|
+        license(?:[_-]?(?:code|binding))?|purchase[_-]?code)['"]?\s*(?:=>|=(?!=)|:)\s*['"][^'"\r\n]+['"]"""),
+    ("quoted literal for an email, phone or account-number field",
+     r"""['"]?(?:[\w.-]*[_-])?(?:email|phone|account[_-]?number)['"]?\s*(?:=>|=(?!=)|:)\s*['"][^'"\r\n]+['"]"""),
+)
 ROOT_FILES = {".htaccess", "composer.json", "composer.lock"}
 SOURCE_DIRS = {"app", "bootstrap", "config", "database", "modules", "packages",
                "public", "resources", "routes", "vendor"}
@@ -501,7 +506,7 @@ class SourceMetadata:
         return match[1]
 
 
-def screened_source(inspector, path, budget):
+def read_source(inspector, path, budget):
     metadata = inspector.facts(path, "file")
     size = int(metadata["size"])
     if size > min(MAX_PREFLIGHT_FILE, budget):
@@ -516,11 +521,43 @@ def screened_source(inspector, path, budget):
     inspector.request(path, inspector.ftp.retrbinary, f"RETR {path}", append)
     if len(data) != size or metadata != inspector.facts(path, "file"):
         raise ValueError(f"FTPS file metadata changed during screening for {path}. Restart the workflow.")
+    return data, metadata
+
+
+def source_findings(data):
     try:
-        source = data.decode("utf-8")
+        source = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError:
         raise PathUnavailable("withheld", "Source could not be screened as UTF-8 text") from None
-    if not source or "\x00" in source or SENSITIVE_SOURCE.search(source):
+    if not source:
+        raise PathUnavailable("withheld", "Source is empty")
+    if "\x00" in source:
+        raise PathUnavailable("withheld", "Source contains NUL bytes")
+    findings = []
+    blocked = False
+    for rules, flags in ((BLOCKED_SOURCE, re.IGNORECASE), (REVIEW_SOURCE, re.IGNORECASE | re.VERBOSE)):
+        for reason, pattern in rules:
+            lines = []
+            previous = 0
+            line = 1
+            count = 0
+            for match in re.finditer(pattern, source, flags):
+                line += source.count("\n", previous, match.start())
+                previous = match.start()
+                count += 1
+                if len(lines) < 20 and (not lines or lines[-1] != line):
+                    lines.append(line)
+            if count:
+                locations = ", ".join(map(str, lines))
+                findings.append(f"{reason} ({count} matches, first matching lines {locations})")
+                blocked |= rules is BLOCKED_SOURCE
+    return findings, blocked
+
+
+def screened_source(inspector, path, budget):
+    data, metadata = read_source(inspector, path, budget)
+    findings, _ = source_findings(data)
+    if findings:
         raise PathUnavailable("withheld", "Content screening flagged the file for private review")
     return data, metadata
 
@@ -731,6 +768,10 @@ def workflow(args):
                 status = "acquired"
             inventory.append((path, absolute, modified, size, status, note))
 
+    write_reviewed_capture(args, inventory, hashes, screened, started, base, public_root)
+
+
+def write_reviewed_capture(args, inventory, hashes, screened, started, base, public_root):
     capture = Path(tempfile.mkdtemp(prefix="serving-", dir=args.staging))
     print(f"Private capture directory: {capture}", flush=True)
     for path in hashes:
@@ -739,6 +780,122 @@ def workflow(args):
         with local.open("xb") as file:
             file.write(screened[path][0])
     save_capture(capture, inventory, hashes, started, base, public_root, args.release)
+
+
+def review_source(inspector, absolute, path, budget):
+    try:
+        data, metadata = read_source(inspector, absolute.removeprefix(DOCUMENT_ROOT), budget)
+        findings, blocked = source_findings(data)
+    except PathUnavailable as error:
+        print(f"{path} — {error.note}", flush=True)
+        return None, error.status, error.note
+
+    print(f"\n{path}", flush=True)
+    for finding in findings:
+        print(f"  {finding}")
+    if blocked:
+        print("Withheld by a blocking screening rule. Provide sanitized metadata separately.")
+        return None, "withheld", "Blocked by content screening"
+    if not findings:
+        print("No automated screening findings.")
+    print(f"Inspect the entire file privately in File Manager at {absolute}.")
+    print("Approve only if the exact file is safe to capture without credentials, private values or records.")
+    approval = f"APPROVE {path}"
+    if input(f"Type {approval} after inspection, or press Enter to withhold: ").strip() != approval:
+        return None, "withheld", "Private per-file approval was not supplied"
+    return (data, metadata), "acquired", "Approved individually after private inspection and screening"
+
+
+def targeted_workflow(args):
+    if args.plan.resolve() == (args.staging / "REVIEW-PLAN.proposed.tsv").resolve():
+        raise ValueError("Use the original REVIEW-PLAN.tsv for the targeted review")
+    rows = plan_rows(args.plan)
+    active = {row["path"] for row in rows if row["status"] in {"pending", "reviewed"}}
+    if args.reuse_capture.stat().st_mode & 0o077:
+        raise ValueError("The reference capture must be in a private directory")
+    reference_rows, reference_hashes = verify_capture(args.reuse_capture)
+    reference = {row["path"]: row for row in reference_rows if row["status"] == "acquired"}
+    front_path = "public/index.php"
+    public_root = posixpath.dirname(reference[front_path]["server_path"])
+    if public_root not in {DOCUMENT_ROOT, f"{DOCUMENT_ROOT}/public"}:
+        raise ValueError("The reference capture has an unsupported public root")
+    anchors = {front_path}
+    if public_root != DOCUMENT_ROOT:
+        anchors.update({".htaccess", "public/.htaccess"})
+    if not anchors <= active & reference.keys():
+        raise ValueError("The targeted plan and reference must include the serving mapping files")
+
+    reused = active & reference.keys()
+    saved = {}
+    for path in reused:
+        data = (args.reuse_capture / "source" / path).read_bytes()
+        if digest(data) != reference_hashes[path]:
+            raise ValueError(f"Reference source changed during verification: {path}")
+        saved[path] = data
+    base = front_controller_base(saved[front_path], public_root)
+    if public_root != DOCUMENT_ROOT:
+        if base != DOCUMENT_ROOT:
+            raise ValueError("The reference public/index.php points outside the expected Laravel root")
+        for path in anchors - {front_path}:
+            verify_serving_rewrite(saved[path], f"/{path}")
+
+    print(f"Targeted review covers {len(rows)} paths, including {len(reused)} already captured.", flush=True)
+    with session(interactive_username(args.staging)) as ftp:
+        if ftp.pwd() != "/":
+            raise ValueError("The account does not expose its document root as FTPS /")
+        if input(f"Type CONFIRM to confirm this FTPS account maps to {DOCUMENT_ROOT}: ") != "CONFIRM":
+            return
+        started = utc_now()
+        inspector = SourceMetadata(ftp, args.diagnostics)
+        confirm_reference_public_root(inspector, public_root)
+
+        screened = {}
+        for path in sorted(reused):
+            prior = reference[path]
+            absolute = server_location(base, public_root, path)
+            current = inspector.facts(absolute.removeprefix(DOCUMENT_ROOT), "file")
+            if (absolute != prior["server_path"]
+                    or (current["size"], current["modify"]) != (prior["bytes"], prior["ftp_mtime_utc"])):
+                raise ValueError(f"Serving metadata changed since the reference capture: {path}")
+            screened[path] = (saved[path], current)
+
+        inventory = []
+        budget = MAX_PREFLIGHT_TOTAL
+        for row in rows:
+            path, status, note = (row[column] for column in PLAN_COLUMNS)
+            absolute = server_location(base, public_root, path)
+            modified = size = ""
+            if path in reused:
+                status, note = "acquired", "Reused verified reference bytes with matching serving metadata"
+            elif path in active:
+                if path == ".htaccess" and base == public_root:
+                    status, note = "withheld", "Duplicate of the serving public/.htaccess"
+                else:
+                    result, status, note = review_source(inspector, absolute, path, budget)
+                    if result is not None:
+                        screened[path] = result
+                        budget -= len(result[0])
+            if status == "acquired":
+                metadata = screened[path][1]
+                modified, size = metadata["modify"], metadata["size"]
+            inventory.append((path, absolute, modified, size, status, note))
+
+        inspector.listings.clear()
+        confirm_reference_public_root(inspector, public_root)
+        for path, (_, metadata) in screened.items():
+            server_path = server_location(base, public_root, path).removeprefix(DOCUMENT_ROOT)
+            if inspector.facts(server_path, "file") != metadata:
+                raise ValueError(f"Serving metadata changed during review: {path}")
+
+    hashes = {path: digest(data) for path, (data, _) in screened.items()}
+    write_reviewed_capture(args, inventory, hashes, screened, started, base, public_root)
+
+
+def confirm_reference_public_root(inspector, public_root):
+    if public_root != DOCUMENT_ROOT and (
+            "index.php" in (inspector.listing("/", "MLSD") or {})
+            or "index.php" in inspector.listing("/", "LIST")):
+        raise ValueError("The serving root now has an index.php. Review the mapping before reuse.")
 
 
 def zip_hash(archive, path):
@@ -836,6 +993,8 @@ def main():
     interactive.add_argument("--staging", type=Path, required=True)
     interactive.add_argument("--release", default="unknown")
     interactive.add_argument("--diagnostics", action="store_true", help="show FTPS refusals and LIST results")
+    interactive.add_argument("--reuse-capture", type=Path,
+                             help="use only the exact plan paths and reuse verified reference files")
     verification = commands.add_parser("verify", help="verify a completed local capture without running comparisons")
     verification.add_argument("capture", type=Path)
     comparison = commands.add_parser("compare", help="verify a capture and compare local baselines")
@@ -852,7 +1011,10 @@ def main():
         elif args.command == "collect":
             collect(args)
         elif args.command == "workflow":
-            workflow(args)
+            if args.reuse_capture is None:
+                workflow(args)
+            else:
+                targeted_workflow(args)
         elif args.command == "verify":
             rows, serving = verify_capture(args.capture)
             print(f"Verified {len(serving)} source files across {len(rows)} inventory paths.")

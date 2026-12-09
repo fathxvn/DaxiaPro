@@ -132,6 +132,27 @@ class SourceFTPS(unittest.TestCase):
         }
         self.ftp.refuse["MLST"] = "550"
 
+    def targeted_args(self, staging, paths):
+        reference = staging / "reference"
+        anchors = (".htaccess", "public/.htaccess", "public/index.php")
+        inventory = []
+        hashes = {}
+        for path in (*anchors, "public/assets/json/modules.json"):
+            data = self.ftp.files[f"/{path}"]
+            local = reference / "source" / path
+            local.parent.mkdir(parents=True, exist_ok=True)
+            local.write_bytes(data)
+            inventory.append((path, f"{source.DOCUMENT_ROOT}/{path}", STAMP, len(data), "acquired", ""))
+            hashes[path] = source.digest(data)
+        reference.chmod(0o700)
+        source.save_capture(reference, inventory, hashes, "fixture", source.DOCUMENT_ROOT,
+                            f"{source.DOCUMENT_ROOT}/public", "fixture")
+        plan = staging / "REVIEW-PLAN.tsv"
+        with plan.open("w", newline="") as file:
+            source.write_table(file, source.PLAN_COLUMNS, ((p, "pending", "") for p in (*anchors, *paths)))
+        return SimpleNamespace(plan=plan, staging=staging, diagnostics=False, release="fixture",
+                               reuse_capture=reference)
+
     def test_both_mls_commands_refused_use_typed_list_binary_size_and_mdtm(self):
         self.inspector.diagnostics = True
         diagnostics = io.StringIO()
@@ -323,6 +344,71 @@ class SourceFTPS(unittest.TestCase):
             index.write_bytes(FRONT + b"\n")
             with self.assertRaisesRegex(ValueError, "Invalid capture size"):
                 source.verify_capture(capture)
+
+    def test_targeted_workflow_reuses_only_planned_files_and_reviews_each_download(self):
+        self.use_public_layout()
+        self.ftp.dirs.add("/config")
+        self.ftp.files.update({
+            "/composer.json": b'{\n  "email": "author@example.test"\n}\n',
+            "/composer.lock": b'{}\n',
+            "/config/site.php": b'<?php\n$password = "https://user:fixture-secret@example.test/";\n',
+        })
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as output:
+            staging = Path(temp)
+            paths = ("composer.json", "composer.lock", "config/site.php")
+            args = self.targeted_args(staging, paths)
+            with (patch.object(source, "interactive_username", return_value="fixture"),
+                  patch.object(source, "session", return_value=contextlib.nullcontext(self.ftp)),
+                  patch("builtins.input", side_effect=["CONFIRM", "APPROVE composer.json", "COLLECT"]) as prompts):
+                source.targeted_workflow(args)
+
+            capture, = staging.glob("serving-*")
+            rows, hashes = source.verify_capture(capture)
+            self.assertEqual(len(rows), 6)
+            self.assertEqual(set(hashes), {".htaccess", "public/.htaccess", "public/index.php", "composer.json"})
+            self.assertEqual([c for c in self.ftp.commands if c.startswith("RETR ")],
+                             [f"RETR /{path}" for path in paths])
+            self.assertFalse(any("/public/assets" in c for c in self.ftp.commands))
+            self.assertEqual(prompts.call_count, 3)
+            self.assertIn("APPROVE composer.lock", prompts.call_args.args[0])
+            review = output.getvalue()
+            self.assertIn("quoted literal for an email, phone or account-number field", review)
+            self.assertIn("URL with embedded credentials", review)
+            self.assertIn("first matching lines 2", review)
+            self.assertNotIn("author@example.test", review)
+            self.assertNotIn("fixture-secret", review)
+
+    def test_targeted_workflow_rejects_changed_reference_metadata_before_retrieval(self):
+        self.use_public_layout()
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()):
+            args = self.targeted_args(Path(temp), ("composer.json",))
+            self.ftp.files["/public/index.php"] += b"\n"
+            with (patch.object(source, "interactive_username", return_value="fixture"),
+                  patch.object(source, "session", return_value=contextlib.nullcontext(self.ftp)),
+                  patch("builtins.input", return_value="CONFIRM"),
+                  self.assertRaisesRegex(ValueError, "metadata changed since the reference capture")):
+                source.targeted_workflow(args)
+            self.assertFalse(any(c.startswith("RETR ") for c in self.ftp.commands))
+            self.assertEqual(list(Path(temp).glob("serving-*")), [])
+
+    def test_targeted_approval_is_rejected_if_remote_metadata_changes_during_review(self):
+        self.use_public_layout()
+        self.ftp.files["/composer.json"] = b'{}'
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()):
+            args = self.targeted_args(Path(temp), ("composer.json",))
+
+            def approve(prompt):
+                if "APPROVE composer.json" in prompt:
+                    self.ftp.files["/composer.json"] += b"\n"
+                    return "APPROVE composer.json"
+                return "CONFIRM"
+
+            with (patch.object(source, "interactive_username", return_value="fixture"),
+                  patch.object(source, "session", return_value=contextlib.nullcontext(self.ftp)),
+                  patch("builtins.input", side_effect=approve),
+                  self.assertRaisesRegex(ValueError, "metadata changed during review")):
+                source.targeted_workflow(args)
+            self.assertEqual(list(Path(temp).glob("serving-*")), [])
 
     def test_workflow_approval_saves_only_screened_source(self):
         for approval in ("", "COLLECT"):
