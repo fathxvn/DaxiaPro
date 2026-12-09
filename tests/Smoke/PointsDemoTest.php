@@ -357,7 +357,8 @@ class PointsDemoTest extends LocalMysqlTestCase
             ->post(route('dxp.operator.adjust'), [...$this->adjustment($accountId), 'amount' => 0])
             ->assertRedirect(route('dxp.operator.index'))->assertSessionHasErrors('amount');
         $form = $this->get(route('dxp.operator.index'))->assertOk()
-            ->assertSee('id="dxp-adjust-errors" role="alert"', false)
+            ->assertSee('id="dxp-adjust-errors" role="alert" tabindex="-1"', false)
+            ->assertSee("document.getElementById('dxp-adjust-errors').focus();", false)
             ->assertSee('Masukkan jumlah DXP sebagai bilangan bulat antara 1 dan 10.000.');
         $this->assertMatchesRegularExpression(
             '/<input[^>]*name="amount"[^>]*aria-describedby="dxp-amount-help dxp-adjust-errors"\s+aria-invalid="true"/',
@@ -368,6 +369,9 @@ class PointsDemoTest extends LocalMysqlTestCase
 
         $this->postJson(route('dxp.operator.adjust'), [...$this->adjustment($accountId), 'amount' => 10000])
             ->assertRedirect(route('dxp.operator.index'));
+        $this->get(route('dxp.operator.index'))->assertOk()
+            ->assertDontSee('id="dxp-adjust-errors"', false)
+            ->assertDontSee("document.getElementById('dxp-adjust-errors').focus();", false);
         $this->postJson(route('dxp.operator.adjust'), $this->adjustment($accountId))
             ->assertUnprocessable()->assertJsonValidationErrors('amount');
         $this->assertDatabaseHas('dxp_demo_accounts', ['id' => $accountId, 'balance' => 10000]);

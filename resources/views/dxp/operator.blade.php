@@ -10,11 +10,14 @@
             <p role="status">{{ session('dxp_status') }}</p>
         @endif
         @if ($errors->any())
-            <ul id="dxp-adjust-errors" role="alert">
+            <ul id="dxp-adjust-errors" role="alert" tabindex="-1">
                 @foreach ($errors->all() as $error)
                     <li>{{ $error }}</li>
                 @endforeach
             </ul>
+            <script>
+                document.getElementById('dxp-adjust-errors').focus();
+            </script>
         @endif
         @if ($accounts->isEmpty())
             <p class="muted">Tidak ada akun dummy yang dapat disesuaikan.</p>
