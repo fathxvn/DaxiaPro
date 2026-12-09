@@ -33,36 +33,17 @@ class RegisterController extends Controller
             }
         }
 
-        // Dynamic login methods
-        $login_methods = json_decode(getSetting('login_methods'), true);
-
-        if (config('app.env') == 'sandbox') {
-            // change all to enabled
-            foreach ($login_methods as $key => $method) {
-                $login_methods[$key]['status'] = 'enabled';
-            }
-        }
-
-        // Filter out disabled methods
-        $login_methods = array_filter($login_methods, function ($method) {
-            return isset($method['status']) && $method['status'] === 'enabled';
-        });
-
-        // if only email is enabled, show the email login form
-        $only_email = count($login_methods) === 1 && isset($login_methods['email']);
-
-        return view("templates.$template.blades.user.auth.register", compact('page_title', 'throttle', 'login_methods', 'only_email'));
+        return view("templates.$template.blades.user.auth.register", compact('page_title', 'throttle'));
     }
 
 
     // validate registration
     public function registerValidate(Request $request)
     {
-        //in sandbox only login using google
         if (config('app.env') == 'sandbox') {
             return response()->json([
                 'status' => 'error',
-                'message' => __('Password registration is disabled in sandbox mode. Please register with Google.'),
+                'message' => __('Password registration is disabled in sandbox mode.'),
 
             ], 401);
         }

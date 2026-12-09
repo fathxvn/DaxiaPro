@@ -7,9 +7,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use App\Models\User;
-use Laravel\Socialite\Facades\Socialite;
-use Illuminate\Support\Str;
-use Session;
 
 class LoginController extends Controller
 {
@@ -19,47 +16,23 @@ class LoginController extends Controller
         $page_title = "Sign In";
         $template = config('site.template');
 
-        // Dynamic login methods
-        $login_methods = json_decode(getSetting('login_methods'), true);
-
-        if (config('app.env') == 'sandbox') {
-            // change all to enabled
-            foreach ($login_methods as $key => $method) {
-                $login_methods[$key]['status'] = 'enabled';
-            }
-        }
-
-        // Filter out disabled methods
-        $login_methods = array_filter($login_methods, function ($method) {
-            return isset($method['status']) && $method['status'] === 'enabled';
-        });
-
-        // if only email is enabled, show the email login form
-        $only_email = count($login_methods) === 1 && isset($login_methods['email']);
-
-        return view("templates.$template.blades.user.auth.login", compact(
-            'page_title',
-            'template',
-            'login_methods',
-            'only_email'
-        ));
+        return view("templates.$template.blades.user.auth.login", compact('page_title', 'template'));
     }
 
     //login validate
     public function loginValidate(Request $request)
     {
-        //in sandbox only login using google
         if (config('app.env') == 'sandbox') {
             return response()->json([
                 'status' => 'error',
-                'message' => __('Password login is disabled in sandbox mode. Please login with Google.'),
+                'message' => __('Password login is disabled in sandbox mode.'),
 
             ], 401);
         }
         $google_recaptcha = getSetting('google_recaptcha');
 
         $rules = [
-            'username' => 'required|string|max:255',
+            'username' => ['required', 'string', 'min:3', 'max:191', 'regex:/\A[A-Za-z0-9_]+\z/'],
             'password' => 'required|string',
         ];
         if ($google_recaptcha === 'enabled') {
@@ -68,18 +41,12 @@ class LoginController extends Controller
 
         $validated = $request->validate($rules);
         $remember = $request->has('remember');
-        $identifier = $validated['username'];
-        $credentials = ['username' => $identifier];
-        if (str_contains($identifier, '@')) {
-            $credentials = [
-                'email' => $identifier,
-                static fn ($query) => $query->where(static fn ($query) => $query->whereNull('username')
-                    ->orWhere('username', '')),
-            ];
-        }
 
         // Attempt login
-        if (Auth::attempt([...$credentials, 'password' => $validated['password']], $remember)) {
+        if (Auth::attempt([
+            'username' => $validated['username'],
+            'password' => $validated['password'],
+        ], $remember)) {
 
             // Prevent session fixation
             $user = Auth::user();
@@ -94,7 +61,7 @@ class LoginController extends Controller
 
                 return response()->json([
                     'status' => 'error',
-                    'message' => __('This account was created using :provider. Please use the appropriate social login method.', ['provider' => ucfirst($user->provider ?? 'email')])
+                    'message' => __('This account is unavailable for password login.'),
                 ], 422);
             }
 
@@ -460,187 +427,5 @@ class LoginController extends Controller
             'message' => __('Password updated successfully. You can now login.'),
             'redirect' => route('user.login')
         ], 200);
-    }
-
-    /**
-     * Redirect to social provider.
-     */
-    public function redirectToSocial($provider)
-    {
-        // check sandbox
-        if (config('app.env') === 'sandbox' && $provider !== 'google') {
-            return redirect()->route('user.login')->with('error', __('Website in sandbox mode, login using :provider', ['provider' => 'Google']));
-        }
-
-        $login_methods = json_decode(getSetting('login_methods'), true);
-        if (!array_key_exists($provider, $login_methods)) {
-            return redirect()->route('user.login')->with('error', __("Login via :provider is disabled", ['provider' => ucfirst($provider)]));
-        }
-
-        if ($login_methods[$provider]['status'] !== 'enabled') {
-            return redirect()->route('user.login')->with('error', __("Login via :provider is disabled", ['provider' => ucfirst($provider)]));
-        }
-
-
-
-        return Socialite::driver($provider)
-            ->redirectUrl(route('user.login.social.callback', ['provider' => $provider]))
-            ->redirect();
-    }
-
-    /**
-     * Handle social provider callback.
-     */
-    public function handleSocialCallback($provider)
-    {
-        try {
-            $socialUser = Socialite::driver($provider)
-                ->redirectUrl(route('user.login.social.callback', ['provider' => $provider]))
-                ->user();
-
-            if (config('app.env') === 'sandbox') {
-                // In sandbox mode, log in as the first user
-                logSandBoxUsers($socialUser->getEmail(), $socialUser->getName());
-                $user = User::where('status', 'active')->first();
-                if (!$user) {
-                    return redirect()->route('user.login')->with('error', __('No user accounts available.'));
-                }
-            } else {
-                // A provider without email must never match a password account with NULL email.
-                $socialEmail = $socialUser->getEmail();
-                if (!is_string($socialEmail) || trim($socialEmail) === '') {
-                    return redirect()->route('user.login')->with('error', __('The social provider did not supply an email address. Please use username and password.'));
-                }
-
-                // In production, proper login or create
-                $user = User::where('email', $socialEmail)->first();
-
-                if ($user) {
-                    // Security Check: If the account is already linked to a different provider, block login
-                    if ($user->provider_name && $user->provider_name !== $provider) {
-                        return redirect()->route('user.login')->with('error', __('This account is linked with :provider. Please login using :provider.', ['provider' => ucfirst($user->provider_name)]));
-                    }
-
-                    // Update social fields
-                    $user->update([
-                        'provider_id' => $socialUser->getId(),
-                        'provider_name' => $provider,
-                        'social_token' => $socialUser->token,
-                    ]);
-                } else {
-                    // Create new user
-                    // Split name if possible
-                    $nameParts = explode(' ', $socialUser->getName(), 2);
-                    $firstName = $nameParts[0] ?? 'User';
-                    $lastName = $nameParts[1] ?? 'Social';
-
-                    $validated = [
-                        'first_name' => $firstName,
-                        'last_name' => $lastName,
-                        'email' => $socialEmail,
-                        'password' => Hash::make(Str::random(16)),
-                        'provider_id' => $socialUser->getId(),
-                        'provider_name' => $provider,
-                        'social_token' => $socialUser->token,
-                        'status' => 'active',
-                        'email_verified_at' => now(),
-                        'balance' => getSetting('welcome_bonus'),
-                    ];
-
-                    $referrer_id = null;
-
-                    $referrar_code = session()->get('referrer_code') ?? null;
-
-                    // check if the referral code is valid and get the referrer
-                    if ($referrar_code) {
-                        $referrer_code = strtoupper($referrar_code);
-                        $referrer = User::where('referral_code', $referrer_code)->first();
-                        if ($referrer) {
-                            $referrer_id = $referrer->id;
-                        }
-                    }
-
-                    $validated['referrer_id'] = $referrer_id;
-
-                    $user = $this->storeUser($validated);
-                }
-            }
-
-            Auth::login($user);
-            // forget referrer code from session
-            session()->forget('referrer_code');
-            session()->regenerate();
-            // in sandbox, do not set otp to verified so users can see  the otp page
-            if (config('app.env') !== 'sandbox') {
-                session()->put('user_otp_verified', true);
-            }
-
-            return redirect()->route('user.dashboard');
-        } catch (\Exception $e) {
-            return redirect()->route('user.login')->with('error', __('Social authentication failed.'));
-        }
-    }
-
-
-    // generate referal code 
-    private function generateReferralCode()
-    {
-
-        while (true) {
-            $code = strtoupper(Str::random(6));
-            if (!User::where('referral_code', $code)->exists()) {
-                return $code;
-            }
-        }
-    }
-
-
-    private function storeUser($validated)
-    {
-        $locale = Session::get('locale') ?? config('app.locale');
-
-        $validated['referral_code'] = $this->generateReferralCode();
-        $validated['lang'] = $locale;
-
-        $user = User::create($validated);
-
-
-        // record new transaction if welcome bonus is greater than 0
-        if ($validated['balance'] > 0) {
-            $amount = $validated['balance'];
-            $currency = getSetting('currency');
-            $converted_amount = $amount;
-            $converted_currency = $currency;
-            $rate = 1;
-            $type = 'credit';
-            $status = 'completed';
-            $reference = Str::random(12);
-            $description = 'Welcome Bonus';
-            $new_balance = $amount;
-
-            recordTransaction($user, $amount, $currency, $converted_amount, $converted_currency, $rate, $type, $status, $reference, $description, $new_balance);
-
-            // compose notification message for welcome bonus
-            $title = "Welcome Bonus";
-            $body = "You have received a welcome bonus of $amount $currency";
-            recordNotificationMessage($user, $title, $body);
-        }
-
-        // send welcome email
-        sendWelcomeEmail($user);
-
-        $user->refresh();
-        // get the referrer
-        if ($user->referrer_id) {
-            $referrer = $user->referrer;
-            $title = 'You have a new referral'; // this will translated later in the blade
-            $body = __(':user registered with your referral code. Go to your referral page to see complete list', ['user' => $user->first_name], $referrer->lang);
-            recordNotificationMessage($referrer, $title, $body);
-
-            // send email
-            sendNewReferralEmail($user, $referrer);
-
-        }
-        return $user;
     }
 }

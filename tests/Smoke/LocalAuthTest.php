@@ -11,6 +11,7 @@ use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 
 class LocalAuthTest extends LocalMysqlTestCase
@@ -97,23 +98,44 @@ class LocalAuthTest extends LocalMysqlTestCase
         $this->get(route('user.account.profile'))->assertRedirect(route('user.login'));
     }
 
-    public function test_legacy_email_login_is_limited_to_accounts_without_a_username(): void
+    public function test_member_login_rejects_email_for_accounts_with_or_without_a_username(): void
     {
         Mail::fake();
         $password = Str::random(32);
-        $legacy = $this->member(null, $password);
-        $named = $this->member('named_member_'.Str::lower(Str::random(8)), $password);
 
-        $this->postJson(route('user.login.validate'), ['username' => $named->email, 'password' => $password])
-            ->assertUnprocessable();
-        $this->assertGuest('web');
-        $this->postJson(route('user.login.validate'), ['username' => $legacy->email, 'password' => 'invalid'])
-            ->assertUnprocessable();
-        $this->postJson(route('user.login.validate'), ['username' => $legacy->email, 'password' => $password])
-            ->assertOk()->assertJsonPath('redirect', route('user.login.otp'));
-        $this->assertAuthenticatedAs($legacy, 'web');
-        $this->get(route('user.account.profile'))->assertRedirect(route('user.login.otp'));
-        Mail::assertSent(OtpVerificationEmail::class, fn ($mail) => $mail->hasTo($legacy->email));
+        foreach ([null, '', 'named_member_'.Str::lower(Str::random(8))] as $username) {
+            $member = $this->member($username, $password);
+
+            $this->postJson(route('user.login.validate'), ['email' => $member->email, 'password' => $password])
+                ->assertUnprocessable()->assertJsonValidationErrors('username');
+            $this->postJson(route('user.login.validate'), ['username' => $member->email, 'password' => $password])
+                ->assertUnprocessable()->assertJsonValidationErrors('username');
+            $this->assertGuest('web');
+            $this->assertDatabaseHas('users', ['id' => $member->id, 'username' => $username]);
+        }
+
+        Mail::assertNothingSent();
+    }
+
+    public function test_member_forms_and_routes_offer_only_password_authentication(): void
+    {
+        updateSetting('login_methods', [
+            'google' => ['status' => 'enabled', 'name' => 'Google', 'icon' => ''],
+        ]);
+        $this->app->forgetInstance('website_settings');
+
+        $this->get(route('user.login'))->assertOk()
+            ->assertSee('name="username"', false)
+            ->assertSee('name="password"', false)
+            ->assertDontSee('name="email"', false)
+            ->assertDontSee('Continue with Google');
+        $this->get(route('user.register'))->assertOk()
+            ->assertSee('name="email"', false)
+            ->assertDontSee('Continue with Google');
+        $this->assertFalse(Route::has('user.login.social'));
+        $this->assertFalse(Route::has('user.login.social.callback'));
+        $this->get('/login/google')->assertNotFound();
+        $this->get('/login/google/callback')->assertNotFound();
     }
 
     public function test_password_recovery_still_uses_email_and_requires_the_reset_code(): void

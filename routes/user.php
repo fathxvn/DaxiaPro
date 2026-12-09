@@ -34,8 +34,6 @@ Route::middleware(['guest'])->group(function () {
     Route::post('/register-cancel', [RegisterController::class, 'registerCancel'])->name('register-cancel');
     Route::get('/login', [LoginController::class, 'index'])->name('login');
     Route::post('/login', [LoginController::class, 'loginValidate'])->name('login.validate');
-    Route::get('/login/{provider}', [LoginController::class, 'redirectToSocial'])->name('login.social');
-    Route::get('/login/{provider}/callback', [LoginController::class, 'handleSocialCallback'])->name('login.social.callback');
 
     // Forgot Password
     Route::get('/forgot-password', [LoginController::class, 'forgotPassword'])->name('forgot-password');
