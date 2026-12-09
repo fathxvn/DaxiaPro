@@ -52,15 +52,15 @@ class LoginController extends Controller
         if (config('app.env') == 'sandbox') {
             return response()->json([
                 'status' => 'error',
-                'message' => __('Login with email is disabled in sandbox mode. Please login with Google.'),
+                'message' => __('Password login is disabled in sandbox mode. Please login with Google.'),
 
             ], 401);
         }
         $google_recaptcha = getSetting('google_recaptcha');
 
         $rules = [
-            'username' => 'required|string|max:191',
-            'password' => 'required',
+            'username' => 'required|string|max:255',
+            'password' => 'required|string',
         ];
         if ($google_recaptcha === 'enabled') {
             $rules['g-recaptcha-response'] = 'required|captcha';
@@ -68,21 +68,25 @@ class LoginController extends Controller
 
         $validated = $request->validate($rules);
         $remember = $request->has('remember');
+        $identifier = $validated['username'];
+        $credentials = ['username' => $identifier];
+        if (str_contains($identifier, '@')) {
+            $credentials = [
+                'email' => $identifier,
+                static fn ($query) => $query->where(static fn ($query) => $query->whereNull('username')
+                    ->orWhere('username', '')),
+            ];
+        }
 
         // Attempt login
-        if (
-            Auth::attempt([
-                'username' => $validated['username'],
-                'password' => $validated['password'],
-            ], $remember)
-        ) {
+        if (Auth::attempt([...$credentials, 'password' => $validated['password']], $remember)) {
 
             // Prevent session fixation
             $user = Auth::user();
             $provider = $user->provider_name ?? 'email';
             $provider = strtolower($provider);
 
-            // Restriction: Only allow email login if provider is null or 'email'
+            // Password login is limited to password accounts.
             if ($provider !== 'email') {
                 Auth::logout();
                 $request->session()->invalidate();
@@ -112,11 +116,22 @@ class LoginController extends Controller
                 ], 403);
             }
 
+            $requiresOtp = getSetting('login_otp') === 'enabled';
+            if ($requiresOtp && !$user->email) {
+                Auth::logout();
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+
+                return response()->json([
+                    'status' => 'error',
+                    'message' => __('This account has no email address for OTP verification. Please contact support.'),
+                ], 403);
+            }
+
             $request->session()->regenerate();
             $request->session()->forget(['user_otp_verified', 'login_otp_code', 'login_otp_expires_at']);
 
-            // Email OTP applies only to accounts with an email address.
-            if ($user->email && getSetting('login_otp') === 'enabled') {
+            if ($requiresOtp) {
                 $otp_code = mt_rand(100000, 999999);
                 session()->put('login_otp_code', $otp_code);
                 session()->put('login_otp_expires_at', now()->addMinutes(15));
@@ -149,10 +164,6 @@ class LoginController extends Controller
     // OTP Page
     public function otp()
     {
-        if (!Auth::user()?->email) {
-            return redirect()->route('user.dashboard');
-        }
-
         if (session()->has('user_otp_verified')) {
             return redirect()->route('user.dashboard');
         }

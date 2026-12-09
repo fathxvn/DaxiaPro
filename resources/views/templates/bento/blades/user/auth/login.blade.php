@@ -52,9 +52,10 @@
                 <div class="space-y-1.5">
                     <label for="username"
                         class="block text-xs font-mono font-medium text-text-secondary uppercase tracking-wider">{{ __('Username') }}</label>
-                    <input type="text" name="username" id="username" autocomplete="username" maxlength="191"
+                    <input type="text" name="username" id="username" autocomplete="username" maxlength="255"
                         class="w-full bg-primary-dark/50 border border-white/5 rounded-xl px-4 py-3 text-white placeholder-white/20 focus:outline-none focus:border-accent-primary focus:ring-1 focus:ring-accent-primary transition-all font-sans text-base"
                         placeholder="{{ __('Enter your username') }}" value="{{ old('username') }}" required autofocus>
+                    <p class="text-xs text-text-secondary">{{ __('If your account has no username, enter your email address.') }}</p>
                 </div>
 
                 {{-- Password --}}

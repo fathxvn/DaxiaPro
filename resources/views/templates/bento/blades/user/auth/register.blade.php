@@ -69,10 +69,10 @@
                     {{-- Email --}}
                     <div class="space-y-1.5">
                         <label for="email"
-                            class="block text-xs font-mono font-medium text-text-secondary uppercase tracking-wider">{{ __('Email Address') }} ({{ __('Optional') }})</label>
+                            class="block text-xs font-mono font-medium text-text-secondary uppercase tracking-wider">{{ __('Email Address') }}</label>
                         <input type="email" name="email" id="email"
                             class="w-full bg-primary-dark/50 border border-white/5 rounded-xl px-4 py-3 text-white placeholder-white/20 focus:outline-none focus:border-accent-primary focus:ring-1 focus:ring-accent-primary transition-all font-sans text-base"
-                            placeholder="{{ __('john@example.com') }}" value="{{ old('email') }}" autocomplete="email">
+                            placeholder="{{ __('john@example.com') }}" value="{{ old('email') }}" autocomplete="email" required>
                     </div>
 
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
