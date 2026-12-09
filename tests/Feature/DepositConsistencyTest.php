@@ -8,6 +8,7 @@ use App\Models\Deposit;
 use App\Models\PaymentMethod;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\DepositReconciliation;
 use App\Support\DepositCheckout;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -37,6 +38,67 @@ class DepositConsistencyTest extends TestCase
             updateSetting($key, $value);
         }
         $this->app->forgetInstance('website_settings');
+    }
+
+    public function test_reconciliation_classifies_completed_deposits_without_writing(): void
+    {
+        $matched = $this->fixture();
+        $this->signInAdmin();
+        $this->approve($matched)->assertOk();
+        $matched->refresh();
+        $posting = Transaction::sole();
+        $fixtures = [];
+        foreach (['missing', 'duplicated', 'legacy', 'mismatch', 'pending'] as $case) {
+            $fixtures[$case] = $matched->replicate()->fill([
+                'transaction_reference' => $case,
+                'transaction_hash' => $case,
+            ]);
+            $fixtures[$case]->save();
+        }
+        $fixtures['legacy']->update(['structured_data' => '{}']);
+        $fixtures['pending']->update(['status' => 'pending']);
+        foreach (['duplicated', 'duplicated', 'mismatch'] as $case) {
+            $copy = $posting->replicate()->fill(['reference' => $fixtures[$case]->postingReference()]);
+            if ($case === 'mismatch') {
+                $copy->amount = '10.21';
+            }
+            $copy->save();
+        }
+
+        $snapshot = fn () => array_map(
+            fn ($table) => DB::table($table)->orderBy('id')->get()->toJson(),
+            ['users', 'transactions', 'deposits'],
+        );
+        $before = $snapshot();
+        DB::enableQueryLog();
+        try {
+            $report = iterator_to_array(app(DepositReconciliation::class)->report());
+            $this->assertNotEmpty(DB::getQueryLog());
+            foreach (DB::getQueryLog() as $query) {
+                $this->assertStringStartsWith('select ', strtolower($query['query']));
+            }
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+
+        $this->assertSame([
+            $matched->id => 'matched',
+            $fixtures['missing']->id => 'missing',
+            $fixtures['duplicated']->id => 'duplicated',
+            $fixtures['legacy']->id => 'insufficiently_documented',
+            $fixtures['mismatch']->id => 'insufficiently_documented',
+        ], $report);
+        $this->assertSame($before, $snapshot());
+        Http::assertNothingSent();
+    }
+
+    public function test_reconciliation_rejects_non_fixture_environment(): void
+    {
+        $this->app->instance('env', 'production');
+
+        $this->expectException(\LogicException::class);
+        iterator_to_array(app(DepositReconciliation::class)->report());
     }
 
     public function test_failed_posting_rolls_back_balance_status_and_history_then_retry_posts_once(): void

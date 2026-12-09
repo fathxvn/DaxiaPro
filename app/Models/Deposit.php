@@ -26,6 +26,11 @@ class Deposit extends Model
     ];
 
 
+    public function postingReference(): string
+    {
+        return 'deposit:'.$this->id;
+    }
+
     public static function decimalPlaces(): int
     {
         $scale = filter_var(getSetting('decimal_places', 2), FILTER_VALIDATE_INT, [

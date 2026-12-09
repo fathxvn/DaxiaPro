@@ -67,7 +67,7 @@ final class DepositApproval
             && DepositProof::verifiedFile($deposit->payment_proof) !== null, 409,
             __('The deposit evidence is incomplete or has changed.'));
 
-        $reference = 'deposit:'.$deposit->id;
+        $reference = $deposit->postingReference();
         $duplicate = Deposit::query()->whereKeyNot($deposit->id);
         $duplicate->where(function ($query) use ($deposit, $method) {
             $query->where('transaction_reference', $deposit->transaction_reference);

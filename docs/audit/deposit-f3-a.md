@@ -10,6 +10,12 @@ Implementation checkpoint `e1ff913` on `feat/deposit-dxp-development`, based on 
 - Deposit and transaction deletion endpoints return a conflict. Member deletion and payment-method deletion lock the parent before checking for deposit or transaction history, so those application paths cannot cascade-delete retained records. Existing read routes and exports remain available. Direct database operations still have the existing foreign keys and permissions.
 - SQLite focused passed 17 tests and 286 assertions. Default and shuffled SQLite each passed 25 tests and 312 assertions with four existing PHPUnit metadata deprecations. MySQL smoke passed 12 tests and 261 assertions, including the two-process test. The feature database had no remaining deposit or posting fixtures. The internal network, blocked outbound HTTP, array mail, null queue and disabled DXP option were verified.
 
+## Read-only reconciliation fixtures
+
+`DepositReconciliation::report()` emits a classification keyed by completed deposit ID in the in-memory SQLite test environment. It uses the same `deposit:<id>` reference as manual approval. Multiple postings with that reference are duplicated. A documented deposit with zero linked postings is missing. A single completed credit matches when its owner, principal, converted amount, rate and currencies agree with the deposit and its snapshot. Incomplete manual-deposit evidence or a conflicting posting is insufficiently documented. The report compares recorded fields and leaves proof validity, provider settlement and any corrective action to separate review.
+
+The targeted checkout and accounting suites passed 13 tests with 184 assertions. The reconciliation test checked that the report issued only `SELECT` queries and preserved the complete user, deposit and transaction fixture snapshots. There is no HTTP or scheduled entry point.
+
 ## Owner decisions and release blockers
 
 - Decide who may approve, reconcile or reverse an entry, including whether to require a second approver and how to record operator attribution. Decide retention and legal holds for original deposits, postings and proofs. A future reversal should link an offsetting entry to the original and preserve both.
