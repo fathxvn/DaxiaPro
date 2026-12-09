@@ -238,6 +238,8 @@ class PointsDemoTest extends LocalMysqlTestCase
 
         $this->actingAs($member, 'web')->withSession(['user_otp_verified' => true]);
         $this->get(route('dxp.user.index', ['account_id' => $otherAccountId]))->assertOk()
+            ->assertSee('class="table-scroll" tabindex="0" role="region"', false)
+            ->assertSee('aria-label="Tabel riwayat poin"', false)
             ->assertSee('Waktu (UTC)')
             ->assertSeeInOrder(['2025-03-15 12:34:56', 'Keluar', '-3 DXP', '51 DXP', 'Koreksi demonstrasi'])
             ->assertSee('Arah')
@@ -247,10 +249,13 @@ class PointsDemoTest extends LocalMysqlTestCase
             ->assertSeeInOrder(['Masuk', '+40 DXP'])
             ->assertSee('Sebelumnya')->assertDontSee('Berikutnya')->assertDontSee('-3 DXP');
         $this->get(route('dxp.user.index', ['page' => 3]))->assertOk()
-            ->assertSee('Tidak ada catatan pada halaman ini.')->assertSee('Sebelumnya');
+            ->assertSee('Tidak ada catatan pada halaman ini.')->assertSee('Sebelumnya')
+            ->assertDontSee('aria-label="Tabel riwayat poin"', false);
 
         $this->actingAs($operator, 'admin')->withSession(['admin_otp_verified' => true]);
         $this->get(route('dxp.operator.index'))->assertOk()
+            ->assertSee('class="table-scroll" tabindex="0" role="region"', false)
+            ->assertSee('aria-label="Tabel riwayat audit"', false)
             ->assertSee('ID operator')
             ->assertSeeInOrder([$other->username.' · #'.$otherAccountId, 'Masuk', '+99 DXP', 'Keluar', '-3 DXP'])
             ->assertSee(route('dxp.operator.index', ['page' => 2]))->assertDontSee('+40 DXP');
@@ -258,7 +263,8 @@ class PointsDemoTest extends LocalMysqlTestCase
             ->assertSeeInOrder(['Masuk', '+40 DXP'])
             ->assertSee('Sebelumnya')->assertDontSee('Berikutnya')->assertDontSee('+99 DXP');
         $this->get(route('dxp.operator.index', ['page' => 3]))->assertOk()
-            ->assertSee('Tidak ada catatan pada halaman ini.')->assertSee('Sebelumnya');
+            ->assertSee('Tidak ada catatan pada halaman ini.')->assertSee('Sebelumnya')
+            ->assertDontSee('aria-label="Tabel riwayat audit"', false);
     }
 
     public function test_operator_can_review_history_after_member_loses_adjustment_eligibility(): void

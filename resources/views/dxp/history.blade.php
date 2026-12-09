@@ -3,7 +3,8 @@
     @if ($entries->isEmpty())
         <p class="muted">{{ $entries->onFirstPage() ? 'Belum ada perubahan poin.' : 'Tidak ada catatan pada halaman ini.' }}</p>
     @else
-        <div class="table-scroll">
+        <div class="table-scroll" tabindex="0" role="region"
+            aria-label="{{ $operatorView ? 'Tabel riwayat audit' : 'Tabel riwayat poin' }}">
             <table>
                 <thead>
                     <tr>
