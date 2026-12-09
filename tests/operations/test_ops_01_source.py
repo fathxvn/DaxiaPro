@@ -142,12 +142,12 @@ class SourceFTPS(unittest.TestCase):
         }
         self.ftp.refuse["MLST"] = "550"
 
-    def targeted_args(self, staging, paths):
+    def targeted_args(self, staging, paths, reference_paths=()):
         reference = staging / "reference"
         anchors = (".htaccess", "public/.htaccess", "public/index.php")
         inventory = []
         hashes = {}
-        for path in (*anchors, "public/assets/json/modules.json"):
+        for path in (*anchors, "public/assets/json/modules.json", *reference_paths):
             data = self.ftp.files[f"/{path}"]
             local = reference / "source" / path
             local.parent.mkdir(parents=True, exist_ok=True)
@@ -162,6 +162,33 @@ class SourceFTPS(unittest.TestCase):
             source.write_table(file, source.PLAN_COLUMNS, ((p, "pending", "") for p in (*anchors, *paths)))
         return SimpleNamespace(plan=plan, staging=staging, diagnostics=False, release="fixture",
                                reuse_capture=reference)
+
+    def r1_args(self, staging):
+        self.use_public_layout()
+        self.ftp.refuse.pop("MLST")
+        paths = sorted(source.R1_REPLACEMENTS)
+        for path in paths:
+            self.ftp.files[f"/{path}"] = b"<?php // serving fixture"
+            parent = posixpath.dirname(f"/{path}")
+            while parent != "/":
+                self.ftp.dirs.add(parent)
+                parent = posixpath.dirname(parent)
+        self.ftp.dirs.add("/app/Http/Middleware")
+        reference = self.targeted_args(staging, (), paths).reuse_capture
+        manifest = staging / "changed-files.tsv"
+        with manifest.open("w", newline="") as file:
+            candidate = source.digest(b"candidate")
+            rows = [(path, "replace", source.digest(self.ftp.files[f"/{path}"]), candidate) for path in paths]
+            rows.append((source.R1_ADDITION, "add", "preflight must verify absent", candidate))
+            source.write_table(file, source.R1_MANIFEST_COLUMNS, rows)
+        return SimpleNamespace(capture=reference, manifest=manifest, diagnostics=False)
+
+    def run_r1_check(self, args):
+        with (patch.object(source, "interactive_username", return_value="fixture"),
+              patch.object(source, "interactive_password", return_value="fixture-password"),
+              patch.object(source, "session", side_effect=self.ftp.connect),
+              patch("builtins.input", side_effect=AssertionError("Unexpected review prompt"))):
+            source.r1_live_preimages(args)
 
     def test_both_mls_commands_refused_use_typed_list_binary_size_and_mdtm(self):
         self.inspector.diagnostics = True
@@ -465,6 +492,64 @@ class SourceFTPS(unittest.TestCase):
             with self.assertRaises(ssl.SSLCertVerificationError):
                 source.run_targeted_ftps(connect, False, source.DOCUMENT_ROOT, self.fail)
             connect.assert_called_once_with()
+
+    def test_r1_preimages_streams_only_six_replacements_and_proves_addition_absent(self):
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as output:
+            staging = Path(temp)
+            args = self.r1_args(staging)
+            contents = set(staging.rglob("*"))
+            self.run_r1_check(args)
+
+            reads = [c.removeprefix("RETR /") for c in self.ftp.commands if c.startswith("RETR ")]
+            self.assertEqual(reads, sorted(source.R1_REPLACEMENTS))
+            self.assertNotIn(f"RETR /{source.R1_ADDITION}", self.ftp.commands)
+            self.assertIn(f"MLST /{source.R1_ADDITION}", self.ftp.commands)
+            self.assertIn("LIST -a", self.ftp.commands)
+            self.assertEqual(output.getvalue().count("OK SHA-256"), 6)
+            self.assertIn(f"OK absent  {source.R1_ADDITION}", output.getvalue())
+            self.assertEqual(set(staging.rglob("*")), contents)
+
+    def test_r1_preimages_detects_same_size_content_drift_and_existing_addition(self):
+        for problem in ("changed bytes", "addition exists", "addition symlink"):
+            with self.subTest(problem=problem), tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()):
+                args = self.r1_args(Path(temp))
+                if problem == "changed bytes":
+                    path = sorted(source.R1_REPLACEMENTS)[0]
+                    self.ftp.files[f"/{path}"] = self.ftp.files[f"/{path}"].replace(b"serving", b"changed")
+                    message = "Live SHA-256 mismatch"
+                else:
+                    self.ftp.files[f"/{source.R1_ADDITION}"] = b"<?php // unexpected"
+                    if problem == "addition symlink":
+                        self.ftp.links.add(f"/{source.R1_ADDITION}")
+                    message = "Unexpected existing path"
+                with self.assertRaisesRegex(ValueError, message):
+                    self.run_r1_check(args)
+
+    def test_r1_preimages_distinguishes_permission_failure_from_absence(self):
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as output:
+            args = self.r1_args(Path(temp))
+            sendcmd = self.ftp.sendcmd
+
+            def deny_added_path(command):
+                if command == f"MLST /{source.R1_ADDITION}":
+                    raise ftplib.error_perm("550 file not found or permission denied")
+                return sendcmd(command)
+
+            with (patch.object(self.ftp, "sendcmd", side_effect=deny_added_path),
+                  self.assertRaisesRegex(ValueError, "Absence unconfirmed")):
+                self.run_r1_check(args)
+            self.assertEqual(output.getvalue().count("OK SHA-256"), 6)
+            self.assertNotIn("OK absent", output.getvalue())
+
+    def test_r1_preimages_rejects_changed_manifest_before_authentication(self):
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()):
+            args = self.r1_args(Path(temp))
+            checksum = source.digest(b"<?php // serving fixture")
+            args.manifest.write_text(args.manifest.read_text().replace(checksum, "0" * 64, 1))
+            with (patch.object(source, "interactive_username") as prompt,
+                  self.assertRaisesRegex(ValueError, "manifest does not match the verified serving capture")):
+                source.r1_live_preimages(args)
+            prompt.assert_not_called()
 
     def test_targeted_approvals_survive_failed_final_validation_and_require_matching_bytes(self):
         self.use_public_layout()

@@ -27,6 +27,16 @@ DOCUMENT_ROOT = "/home/daxm6284/public_html"
 PUBLIC_FILES = {"public/index.php", "public/.htaccess", "public/assets/json/modules.json"}
 PLAN_COLUMNS = ("path", "status", "note")
 INVENTORY_COLUMNS = ("path", "server_path", "ftp_mtime_utc", "bytes", "status", "note")
+R1_MANIFEST_COLUMNS = ("path", "action", "serving_preimage_sha256", "candidate_sha256")
+R1_REPLACEMENTS = {
+    "app/Http/Controllers/User/Auth/LoginController.php",
+    "app/Http/Controllers/User/Auth/RegisterController.php",
+    "resources/views/templates/bento/blades/user/auth/login.blade.php",
+    "resources/views/templates/bento/blades/user/auth/register.blade.php",
+    "routes/user.php",
+    "routes/web.php",
+}
+R1_ADDITION = "app/Http/Middleware/RedirectHomeGuests.php"
 PLAN_STATUSES = {"pending", "reviewed", "absent", "inaccessible", "withheld"}
 MAX_PREFLIGHT_FILE = 8 * 1024 * 1024
 MAX_PREFLIGHT_TOTAL = 64 * 1024 * 1024
@@ -407,8 +417,8 @@ class SourceMetadata:
             if code == "421":
                 raise FTPConnectionClosed(note) from None
             if isinstance(error, ftplib.error_perm):
-                missing = code == "550" and re.search(r"no such file|not found|does not exist",
-                                                       str(error), re.I)
+                missing = (code == "550" and re.search(r"no such file|not found|does not exist", str(error), re.I)
+                           and not re.search(r"permission|access denied|not permitted", str(error), re.I))
                 raise PathUnavailable("inaccessible", note, command=command, code=code,
                                       missing=missing) from None
             raise ValueError(note) from None
@@ -519,21 +529,29 @@ class SourceMetadata:
         return match[1]
 
 
-def read_source(inspector, path, budget):
+def stream_source(inspector, path, budget, consume):
     metadata = inspector.facts(path, "file")
     size = int(metadata["size"])
     if size > min(MAX_PREFLIGHT_FILE, budget):
         raise PathUnavailable("withheld", "Exceeds the in-memory screening limit")
-    data = bytearray()
+    received = 0
 
     def append(block):
-        if len(data) + len(block) > size:
+        nonlocal received
+        received += len(block)
+        if received > size:
             raise ValueError("FTPS file size changed during screening. Restart the workflow.")
-        data.extend(block)
+        consume(block)
 
     inspector.request(path, inspector.ftp.retrbinary, f"RETR {path}", append)
-    if len(data) != size or metadata != inspector.facts(path, "file"):
+    if received != size or metadata != inspector.facts(path, "file"):
         raise ValueError(f"FTPS file metadata changed during screening for {path}. Restart the workflow.")
+    return metadata
+
+
+def read_source(inspector, path, budget):
+    data = bytearray()
+    metadata = stream_source(inspector, path, budget, data.extend)
     return data, metadata
 
 
@@ -866,14 +884,17 @@ def run_targeted_ftps(connect, diagnostics, public_root, operation):
     raise FTPConnectionClosed("FTPS returned 421 on three attempts. Run the same command to resume.")
 
 
-def targeted_workflow(args):
-    if args.plan.resolve() == (args.staging / "REVIEW-PLAN.proposed.tsv").resolve():
-        raise ValueError("Use the original REVIEW-PLAN.tsv for the targeted review")
-    rows = plan_rows(args.plan)
-    active = {row["path"] for row in rows if row["status"] in {"pending", "reviewed"}}
-    if args.reuse_capture.stat().st_mode & 0o077:
+def reference_bytes(capture, path, hashes):
+    data = (capture / "source" / path).read_bytes()
+    if digest(data) != hashes[path]:
+        raise ValueError(f"Reference source changed during verification: {path}")
+    return data
+
+
+def load_serving_reference(capture):
+    if capture.stat().st_mode & 0o077:
         raise ValueError("The reference capture must be in a private directory")
-    reference_rows, reference_hashes = verify_capture(args.reuse_capture)
+    reference_rows, reference_hashes = verify_capture(capture)
     reference = {row["path"]: row for row in reference_rows if row["status"] == "acquired"}
     front_path = "public/index.php"
     public_root = posixpath.dirname(reference[front_path]["server_path"])
@@ -882,22 +903,28 @@ def targeted_workflow(args):
     anchors = {front_path}
     if public_root != DOCUMENT_ROOT:
         anchors.update({".htaccess", "public/.htaccess"})
-    if not anchors <= active & reference.keys():
-        raise ValueError("The targeted plan and reference must include the serving mapping files")
+    if not anchors <= reference.keys():
+        raise ValueError("The reference must include the serving mapping files")
 
-    reused = active & reference.keys()
-    saved = {}
-    for path in reused:
-        data = (args.reuse_capture / "source" / path).read_bytes()
-        if digest(data) != reference_hashes[path]:
-            raise ValueError(f"Reference source changed during verification: {path}")
-        saved[path] = data
-    base = front_controller_base(saved[front_path], public_root)
+    base = front_controller_base(reference_bytes(capture, front_path, reference_hashes), public_root)
     if public_root != DOCUMENT_ROOT:
         if base != DOCUMENT_ROOT:
             raise ValueError("The reference public/index.php points outside the expected Laravel root")
         for path in anchors - {front_path}:
-            verify_serving_rewrite(saved[path], f"/{path}")
+            verify_serving_rewrite(reference_bytes(capture, path, reference_hashes), f"/{path}")
+    return reference, reference_hashes, base, public_root, anchors
+
+
+def targeted_workflow(args):
+    if args.plan.resolve() == (args.staging / "REVIEW-PLAN.proposed.tsv").resolve():
+        raise ValueError("Use the original REVIEW-PLAN.tsv for the targeted review")
+    rows = plan_rows(args.plan)
+    active = {row["path"] for row in rows if row["status"] in {"pending", "reviewed"}}
+    reference, reference_hashes, base, public_root, anchors = load_serving_reference(args.reuse_capture)
+    if not anchors <= active:
+        raise ValueError("The targeted plan and reference must include the serving mapping files")
+    reused = active & reference.keys()
+    saved = {path: reference_bytes(args.reuse_capture, path, reference_hashes) for path in reused}
 
     print(f"Targeted review covers {len(rows)} paths, including {len(reused)} already captured.", flush=True)
     username = interactive_username(args.staging)
@@ -996,6 +1023,74 @@ def confirm_reference_public_root(inspector, public_root):
             "index.php" in (inspector.listing("/", "MLSD") or {})
             or "index.php" in inspector.listing("/", "LIST")):
         raise ValueError("The serving root now has an index.php. Review the mapping before reuse.")
+
+
+def require_absent(inspector, path):
+    parent, name = posixpath.split(path)
+    inspector.facts(parent, "dir")
+    if (name in (inspector.listing(parent, "MLSD") or {})
+            or name in inspector.listing(parent, "LIST -a")):
+        raise ValueError(f"Unexpected existing path {path}")
+    try:
+        inspector.request(path, inspector.ftp.sendcmd, f"MLST {path}")
+    except PathUnavailable as error:
+        if error.missing:
+            return
+        raise
+    raise ValueError(f"FTPS reports an existing path at {path}")
+
+
+def r1_live_preimages(args):
+    manifest = {row["path"]: row for row in read_table(args.manifest, R1_MANIFEST_COLUMNS)}
+    if (manifest.keys() != R1_REPLACEMENTS | {R1_ADDITION}
+            or manifest[R1_ADDITION]["action"] != "add"
+            or any(manifest[path]["action"] != "replace" for path in R1_REPLACEMENTS)):
+        raise ValueError("Use the frozen seven-file R1 changed-file manifest")
+
+    reference, hashes, base, public_root, _ = load_serving_reference(args.capture)
+    remote_paths = {}
+    for path in sorted(R1_REPLACEMENTS):
+        absolute = server_location(base, public_root, path)
+        if (path not in reference or reference[path]["server_path"] != absolute
+                or hashes[path] != manifest[path]["serving_preimage_sha256"]):
+            raise ValueError(f"R1 manifest does not match the verified serving capture for {path}")
+        remote_paths[path] = absolute.removeprefix(DOCUMENT_ROOT)
+    if R1_ADDITION in reference:
+        raise ValueError("The verified serving capture already contains the middleware addition")
+    addition = server_location(base, public_root, R1_ADDITION).removeprefix(DOCUMENT_ROOT)
+
+    username = interactive_username(args.capture)
+    password = interactive_password()
+    checked = {}
+    absence_error = None
+
+    def check(inspector):
+        nonlocal absence_error
+        for path, remote in remote_paths.items():
+            if path in checked:
+                continue
+            checksum = hashlib.sha256()
+            metadata = stream_source(inspector, remote, MAX_PREFLIGHT_FILE, checksum.update)
+            if checksum.hexdigest() != manifest[path]["serving_preimage_sha256"]:
+                raise ValueError(f"Live SHA-256 mismatch for {path}")
+            checked[path] = metadata
+
+        inspector.listings.clear()
+        confirm_reference_public_root(inspector, public_root)
+        for path, metadata in checked.items():
+            if inspector.facts(remote_paths[path], "file") != metadata:
+                raise ValueError(f"Live metadata changed during verification for {path}")
+        try:
+            require_absent(inspector, addition)
+        except PathUnavailable as error:
+            absence_error = error.note
+
+    run_targeted_ftps(lambda: session(username, password), args.diagnostics, public_root, check)
+    for path in remote_paths:
+        print(f"OK SHA-256  {path}")
+    if absence_error is not None:
+        raise ValueError(f"Absence unconfirmed for {R1_ADDITION} ({absence_error})")
+    print(f"OK absent  {R1_ADDITION}")
 
 
 def zip_hash(archive, path):
@@ -1097,6 +1192,10 @@ def main():
                              help="use only the exact plan paths and reuse verified reference files")
     verification = commands.add_parser("verify", help="verify a completed local capture without running comparisons")
     verification.add_argument("capture", type=Path)
+    live = commands.add_parser("r1-live-preimages", help="check the frozen seven-file R1 release over read-only FTPS")
+    live.add_argument("--capture", type=Path, required=True)
+    live.add_argument("--manifest", type=Path, required=True)
+    live.add_argument("--diagnostics", action="store_true", help="show FTPS refusals and LIST results")
     comparison = commands.add_parser("compare", help="verify a capture and compare local baselines")
     comparison.add_argument("capture", type=Path)
     backups = Path.home() / "workspace/backups"
@@ -1118,6 +1217,8 @@ def main():
         elif args.command == "verify":
             rows, serving = verify_capture(args.capture)
             print(f"Verified {len(serving)} source files across {len(rows)} inventory paths.")
+        elif args.command == "r1-live-preimages":
+            r1_live_preimages(args)
         else:
             compare(args)
     except (ftplib.Error, getpass.GetPassWarning) as error:
