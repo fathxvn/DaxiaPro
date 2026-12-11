@@ -279,17 +279,6 @@
                         </ul>
                     </div>
 
-                    {{-- Bulk Delete Button (Hidden by default) --}}
-                    <button type="button" id="bulk-delete-btn" onclick="confirmBulkDelete()"
-                        class="hidden bg-red-600/10 border border-red-500/20 text-red-500 hover:bg-red-600 hover:text-white rounded-lg px-4 py-2 text-sm font-bold transition-all items-center gap-2 cursor-pointer shadow-lg shadow-red-500/10">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16">
-                            </path>
-                        </svg>
-                        {{ __('Delete Selected') }} (<span id="selected-count">0</span>)
-                    </button>
-
                     <div class="relative custom-dropdown" id="export-dropdown">
                         <button type="button"
                             class="bg-[#1E293B] border border-white/10 rounded-lg px-4 py-2 text-sm text-white hover:bg-white/5 transition-all flex items-center justify-between gap-3 min-w-[140px] dropdown-btn cursor-pointer">
@@ -318,10 +307,6 @@
                 <table class="w-full text-left border-collapse whitespace-nowrap">
                     <thead>
                         <tr class="bg-white/[0.02]">
-                            <th class="px-6 py-4 border-b border-white/5 w-10 text-center">
-                                <input type="checkbox" id="select-all-checkbox"
-                                    class="w-4 h-4 rounded border-white/10 bg-white/5 text-accent-primary focus:ring-accent-primary focus:ring-offset-0 cursor-pointer">
-                            </th>
                             <th
                                 class="px-6 py-4 border-b border-white/5 text-[10px] font-black uppercase text-text-secondary tracking-widest">
                                 {{ __('User / Reference') }}</th>
@@ -340,18 +325,11 @@
                             <th
                                 class="px-6 py-4 border-b border-white/5 text-[10px] font-black uppercase text-text-secondary tracking-widest text-right">
                                 {{ __('Balance') }}</th>
-                            <th
-                                class="px-6 py-4 border-b border-white/5 text-[10px] font-black uppercase text-text-secondary tracking-widest text-right">
-                                {{ __('Actions') }}</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-white/5">
                         @forelse ($transactions as $transaction)
                             <tr class="hover:bg-white/[0.01] transition-all group">
-                                <td class="px-6 py-4 text-center">
-                                    <input type="checkbox" name="selected_ids[]" value="{{ $transaction->id }}"
-                                        class="row-checkbox w-4 h-4 rounded border-white/10 bg-white/5 text-accent-primary focus:ring-accent-primary focus:ring-offset-0 cursor-pointer">
-                                </td>
                                 <td class="px-6 py-4">
                                     <div class="flex items-center gap-3">
                                         @if ($transaction->user->photo)
@@ -432,20 +410,6 @@
                                     <div class="text-[10px] text-text-secondary">{{ $transaction->currency }}</div>
                                 </td>
 
-                                <td class="px-6 py-4 text-right">
-                                    <div class="flex items-center justify-end gap-2">
-                                        <button type="button" onclick="confirmDelete('{{ $transaction->id }}')"
-                                            class="w-8 h-8 flex items-center justify-center rounded-lg bg-white/5 border border-white/10 text-text-secondary hover:text-red-400 hover:bg-red-500/10 hover:border-red-500/20 transition-all cursor-pointer"
-                                            title="{{ __('Delete Record') }}">
-                                            <svg class="w-4 h-4" fill="none" stroke="currentColor"
-                                                viewBox="0 0 24 24">
-                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                                    d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16">
-                                                </path>
-                                            </svg>
-                                        </button>
-                                    </div>
-                                </td>
                             </tr>
                         @empty
                             <tr>
@@ -477,67 +441,6 @@
                     {{ $transactions->withQueryString()->links('templates.bento.blades.partials.pagination') }}
                 </div>
             @endif
-        </div>
-    </div>
-
-    {{-- Delete Modal --}}
-    <div id="deleteModal" class="fixed inset-0 z-50 hidden" aria-hidden="true">
-        <div class="absolute inset-0 bg-primary-dark/80 backdrop-blur-sm z-40 modal-overlay cursor-pointer"
-            onclick="closeDeleteModal()"></div>
-        <div class="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:p-0">
-            <div
-                class="relative bg-secondary-dark border border-white/10 rounded-2xl shadow-2xl text-left overflow-hidden transform transition-all sm:max-w-md w-full z-50 animate-modal-enter">
-
-                <div class="absolute top-0 right-0 pt-4 pr-4">
-                    <button type="button" onclick="closeDeleteModal()"
-                        class="text-text-secondary hover:text-white focus:outline-none transition-colors cursor-pointer">
-                        <span class="sr-only">{{ __('Close') }}</span>
-                        <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M6 18L18 6M6 6l12 12" />
-                        </svg>
-                    </button>
-                </div>
-
-                <div class="px-6 py-8 sm:flex sm:items-start text-center sm:text-left">
-                    <div
-                        class="mx-auto flex-shrink-0 flex items-center justify-center h-12 w-12 rounded-full bg-red-500/20 sm:mx-0 sm:h-10 sm:w-10">
-                        <svg class="h-6 w-6 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                        </svg>
-                    </div>
-                    <div class="mt-3 sm:mt-0 sm:ml-4 flex-1">
-                        <h3 class="text-lg font-bold text-white mb-2">{{ __('Delete Transaction Record') }}</h3>
-                        <div class="mt-2">
-                            <p class="text-sm text-text-secondary">
-                                {{ __('Are you sure you want to delete this transaction record? This action cannot be undone.') }}
-                            </p>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="bg-black/20 px-6 py-4 border-t border-white/5 flex flex-col sm:flex-row-reverse sm:gap-3">
-                    <button type="button" id="confirmDeleteBtn"
-                        class="w-full inline-flex justify-center items-center rounded-xl bg-red-600 hover:bg-red-500 px-4 py-2 text-sm font-bold text-white shadow-lg shadow-red-600/20 transition-all focus:outline-none sm:w-auto relative overflow-hidden group">
-                        <span class="btn-text">{{ __('Delete Record') }}</span>
-                        <div class="btn-loader hidden absolute inset-0 flex items-center justify-center bg-red-600">
-                            <svg class="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg"
-                                fill="none" viewBox="0 0 24 24">
-                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor"
-                                    stroke-width="4"></circle>
-                                <path class="opacity-75" fill="currentColor"
-                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
-                                </path>
-                            </svg>
-                        </div>
-                    </button>
-                    <button type="button" onclick="closeDeleteModal()"
-                        class="mt-3 w-full inline-flex justify-center rounded-xl bg-white/5 border border-white/10 px-4 py-2 text-sm font-bold text-white hover:bg-white/10 transition-colors focus:outline-none sm:mt-0 sm:w-auto">
-                        {{ __('Cancel') }}
-                    </button>
-                </div>
-            </div>
         </div>
     </div>
 
@@ -626,34 +529,6 @@
     @push('scripts')
         <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
         <script>
-            let currentDeleteId = null;
-            let currentDeleteIds = [];
-
-            // ── Bulk Selection Logic ─────────────────────────────────────────────
-            function updateBulkDeleteUI() {
-                const checkedCount = $('.row-checkbox:checked').length;
-                $('#selected-count').text(checkedCount);
-                if (checkedCount > 0) {
-                    $('#bulk-delete-btn').removeClass('hidden').addClass('flex');
-                } else {
-                    $('#bulk-delete-btn').addClass('hidden').removeClass('flex');
-                }
-            }
-
-            $(document).on('change', '#select-all-checkbox', function() {
-                $('.row-checkbox').prop('checked', $(this).prop('checked'));
-                updateBulkDeleteUI();
-            });
-
-            $(document).on('change', '.row-checkbox', function() {
-                if ($('.row-checkbox').length === $('.row-checkbox:checked').length) {
-                    $('#select-all-checkbox').prop('checked', true);
-                } else {
-                    $('#select-all-checkbox').prop('checked', false);
-                }
-                updateBulkDeleteUI();
-            });
-
             // ── Custom Dropdowns functionality ──────────────────────────────────────
             $(document).on('click', '.dropdown-btn', function(e) {
                 e.preventDefault();
@@ -806,105 +681,6 @@
                     }
                 });
             }
-
-            // MODAL FUNCTIONS
-            window.confirmDelete = function(id) {
-                currentDeleteId = id;
-                currentDeleteIds = []; // clear bulk array
-                openDeleteModal();
-            };
-
-            window.confirmBulkDelete = function() {
-                currentDeleteId = null; // clear single id
-                currentDeleteIds = [];
-                $('.row-checkbox:checked').each(function() {
-                    currentDeleteIds.push($(this).val());
-                });
-
-                if (currentDeleteIds.length === 0) return;
-                openDeleteModal();
-            };
-
-            function openDeleteModal() {
-                const modal = $('#deleteModal');
-                modal.removeClass('hidden');
-                setTimeout(() => {
-                    modal.find('.modal-overlay').addClass('opacity-100');
-                    modal.find('.animate-modal-enter').addClass('scale-100 opacity-100').removeClass(
-                        'scale-95 opacity-0');
-                }, 10);
-            }
-
-            window.closeDeleteModal = function() {
-                const modal = $('#deleteModal');
-
-                modal.find('.modal-overlay').removeClass('opacity-100');
-                modal.find('.animate-modal-enter').removeClass('scale-100 opacity-100').addClass('scale-95 opacity-0');
-
-                setTimeout(() => {
-                    modal.addClass('hidden');
-                    currentDeleteId = null;
-                    currentDeleteIds = [];
-                }, 200);
-            };
-
-            // Execute Delete Request (Handles Single and Bulk)
-            $('#confirmDeleteBtn').on('click', function() {
-                if (!currentDeleteId && currentDeleteIds.length === 0) return;
-
-                const btn = $(this);
-                btn.find('.btn-text').addClass('opacity-0');
-                btn.find('.btn-loader').removeClass('hidden');
-                btn.prop('disabled', true);
-
-                let url, data;
-
-                if (currentDeleteId) {
-                    // Single Delete
-                    url = "{{ route('admin.transactions.delete', ':id') }}".replace(':id', currentDeleteId);
-                    data = {
-                        _token: '{{ csrf_token() }}'
-                    };
-                } else {
-                    // Bulk Delete
-                    url = "{{ route('admin.transactions.bulk-delete') }}";
-                    data = {
-                        _token: '{{ csrf_token() }}',
-                        ids: currentDeleteIds
-                    };
-                }
-
-                $.ajax({
-                    url: url,
-                    type: 'POST',
-                    data: data,
-                    success: function(response) {
-                        if (response.success) {
-                            toastNotification(response.message, 'success');
-                            closeDeleteModal();
-
-                            // Uncheck main checkbox and hide button
-                            $('#select-all-checkbox').prop('checked', false);
-                            updateBulkDeleteUI();
-
-                            loadTable(window.location.href);
-                        } else {
-                            toastNotification(response.message || "Failed to delete records", 'error');
-                        }
-                    },
-                    error: function(xhr) {
-                        toastNotification(xhr.responseJSON?.message || "Failed to delete records.",
-                        'error');
-                    },
-                    complete: function() {
-                        setTimeout(() => {
-                            btn.find('.btn-text').removeClass('opacity-0');
-                            btn.find('.btn-loader').addClass('hidden');
-                            btn.prop('disabled', false);
-                        }, 300);
-                    }
-                });
-            });
 
             // ── Data from PHP ────────────────────────────────────────────────────────
             const GRAPH_DATA = @json($graph_data);

@@ -4,11 +4,14 @@ namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
 use App\Models\Deposit;
+use App\Support\DepositCheckout;
+use App\Support\DepositProof;
 use App\Models\PaymentMethod;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Barryvdh\DomPDF\Facade\Pdf as PDF;
 
 class DepositController extends Controller
@@ -133,7 +136,7 @@ class DepositController extends Controller
 
         // 7. Personal Records
         $largest_deposit = Deposit::where('user_id', $user_id)
-            ->orderByDesc('amount')
+            ->orderByRaw('CAST(amount AS DECIMAL(65, 30)) DESC')
             ->first();
 
         $highest_daily_total = Deposit::where('user_id', $user_id)
@@ -179,7 +182,7 @@ class DepositController extends Controller
     {
         $template = config('site.template');
         $page_title = __('New Deposit');
-        $payment_methods = PaymentMethod::where('status', 'enabled')->get();
+        $payment_methods = PaymentMethod::where('status', 'enabled')->where('class', 'manual')->where('pay', 'manual')->get();
 
         return view("templates.$template.blades.user.deposits.new", compact(
             'page_title',
@@ -190,20 +193,7 @@ class DepositController extends Controller
     //Start Payment
     public function startNewDeposit(Request $request)
     {
-        $minDeposit = getSetting('min_deposit');
-        $maxDeposit = getSetting('max_deposit');
-
-        abort_unless(
-            is_numeric($minDeposit)
-            && is_numeric($maxDeposit)
-            && is_finite((float) $minDeposit)
-            && is_finite((float) $maxDeposit)
-            && $minDeposit >= 0
-            && $maxDeposit > 0
-            && $maxDeposit >= $minDeposit,
-            503,
-            __('Deposit configuration is unavailable.')
-        );
+        [$minDeposit, $maxDeposit] = DepositCheckout::limits();
 
         $validated = $request->validate([
             'payment_method_id' => [
@@ -223,14 +213,17 @@ class DepositController extends Controller
             ],
         ]);
 
-        $payment_method = PaymentMethod::where('id', $request->payment_method_id)->first();
+        $payment_method = DepositCheckout::manualMethod($validated['payment_method_id']);
+        abort_unless($payment_method, 422, __('Payment method is not available.'));
 
-        $user_payment_details = [
-            'amount' => $request->amount,
-            'payment_method_id' => $request->payment_method_id
-        ];
+        $request->session()->put(DepositCheckout::SESSION, [
+            'user_id' => $request->user()->id,
+            'amount' => $validated['amount'],
+            'payment_method_id' => $payment_method->id,
+            'method_version' => DepositCheckout::methodVersion($payment_method),
+            'expires_at' => DepositCheckout::expiry(),
+        ]);
 
-        session()->put('user_payment_details', $user_payment_details);
         return response()->json([
             'status' => 'success',
             'message' => __('Deposit started successfully'),
@@ -246,60 +239,22 @@ class DepositController extends Controller
 
         $template = config('site.template');
         $page_title = __('Manual Payment');
-        $user_payment_details = session()->get('user_payment_details');
-
-        if (!$user_payment_details) {
-            return redirect()->route('user.deposits.new')->with('error', __('You have not selected payment method'));
-        }
-
-        $payment_method = PaymentMethod::where('id', $user_payment_details['payment_method_id'])->first();
-
+        $id = $request->session()->get(DepositCheckout::SESSION.'.payment_method_id');
+        $payment_method = DepositCheckout::manualMethod($id);
         if (!$payment_method) {
-            return redirect()->route('user.deposits.new')->with('error', __('Payment method not found'));
+            return redirect()->route('user.deposits.index')->with('error', __('This payment method is no longer available.'));
         }
 
-        if ($payment_method->status !== 'enabled') {
-            return redirect()->route('user.deposits.index')
-            ->with('error', __(
-                'This payment method is no longer available. '
-                . 'If you have already paid, please contact support.'
-            ));
+        $user_payment_details = DepositCheckout::selection($request, $payment_method);
+        $terms = DepositCheckout::terms($user_payment_details);
+        $currency = $this->manualCurrency($payment_method, $terms['base_currency']);
+        if (!isset($user_payment_details['quote'])) {
+            $user_payment_details['quote'] = $terms + ['currency' => $currency]
+                + DepositCheckout::conversion($terms['total_amount'], $terms['base_currency'], $currency);
+            $request->session()->put(DepositCheckout::SESSION, $user_payment_details);
         }
 
-        // if its ajax request return json
-        if (!array_key_exists('expires_at', $user_payment_details)) {
-            // calculate fee from getsetting, fee is stored as percent .eg 5, calculate the fee amount,
-            $fee_percent = getSetting('deposit_fee');
-            $fee_amount = ($user_payment_details['amount'] * $fee_percent) / 100;
-            $user_payment_details['fee_amount'] = $fee_amount;
-            $user_payment_details['total_amount'] = $user_payment_details['amount'] + $fee_amount;
-            $user_payment_details['fee_percent'] = $fee_percent;
-            $from_currency = getSetting('currency');
-            $info = $payment_method->payment_information;
-            if (!is_array($info)) {
-                $info = json_decode($info, true);
-            }
-            $to_currency = $info['currency'] ?? $from_currency;
-
-            $convterted = rateConverter($user_payment_details['total_amount'], $from_currency, $to_currency, 'deposit');
-
-            $user_payment_details['converted_amount'] = $convterted['converted_amount'];
-            $user_payment_details['exchange_rate'] = $convterted['exchange_rate'];
-            $user_payment_details['currency'] = $to_currency;
-            $expiry = getSetting('deposit_expires_at', 7);
-            $expiry = (int) $expiry;
-            $user_payment_details['expires_at'] = now()->addHours($expiry)->timestamp;
-            // store back in session
-            session()->put('user_payment_details', $user_payment_details);
-
-        }
-
-
-
-
-
-        // dd(session()->get('user_payment_details'));
-
+        $user_payment_details += $this->manualQuote($user_payment_details, $terms, $currency);
 
         $deposit = null;
         return view("templates.$template.blades.user.deposits.general", compact(
@@ -314,49 +269,33 @@ class DepositController extends Controller
     // process manual payment
     public function manualPaymentValidate(Request $request)
     {
-        $user_payment_details = session()->get('user_payment_details');
+        $id = $request->session()->get(DepositCheckout::SESSION.'.payment_method_id');
+        $payment_method = DepositCheckout::manualMethod($id);
+        abort_unless($payment_method, 422, __('Payment method is not available.'));
 
-        if (!$user_payment_details) {
-            return response()->json([
-                'status' => 'error',
-                'message' => __('You have not selected payment method'),
-                'redirect' => route('user.deposits.new')
-            ], 422);
-        }
-
-        $payment_method = PaymentMethod::where('id', $user_payment_details['payment_method_id'])->first();
-
-        if (!$payment_method) {
-            return response()->json([
-                'status' => 'error',
-                'message' => __('Payment method not found'),
-                'redirect' => route('user.deposits.new')
-            ], 422);
-        }
+        $user_payment_details = DepositCheckout::selection($request, $payment_method);
+        $terms = DepositCheckout::terms($user_payment_details);
+        $user_payment_details += $this->manualQuote(
+            $user_payment_details, $terms, $this->manualCurrency($payment_method, $terms['base_currency'])
+        );
 
         // if payment method type is crypto, require transaction hash and proof, else just hash
         if ($payment_method->type == 'crypto') {
             $validated = $request->validate([
-                'transaction_hash' => 'required|unique:deposits,transaction_hash|max:255',
-                'proof' => 'required|image|mimes:jpeg,png,jpg|max:5120',
+                'transaction_hash' => 'required|string|unique:deposits,transaction_hash|max:255',
+                'proof' => 'required|image|mimes:jpeg,png,jpg|max:'.DepositProof::MAX_KILOBYTES,
             ]);
         } else {
             $validated = $request->validate([
-                'proof' => 'required|image|mimes:jpeg,png,jpg|max:5120',
+                'proof' => 'required|image|mimes:jpeg,png,jpg|max:'.DepositProof::MAX_KILOBYTES,
             ]);
         }
 
-
-        $proofPath = null;
-        if ($request->hasFile('proof')) {
-            $proofPath = $request->file('proof')->store('deposits', 'public');
-        }
 
         $transaction_reference = Str::orderedUuid();
         $structured_data = null;
 
         $info = json_decode($payment_method->payment_information, true);
-
 
         switch ($payment_method->type) {
             case 'crypto':
@@ -371,16 +310,18 @@ class DepositController extends Controller
             case 'bank_transfer':
                 $structured_data = [
                     'transaction_hash' => $transaction_reference,
+                    'currency' => $user_payment_details['currency'],
                     'bank_name' => $info['bank_name'],
                     'account_holder' => $info['account_holder'],
                     'account_number' => $info['account_number'],
-                    'routing_number' => $info['routing_number'],
-                    'swift' => $info['swift'],
+                    'routing_number' => $info['routing_number'] ?? null,
+                    'swift' => $info['swift'] ?? null,
                 ];
                 break;
 
             case 'digital_wallet':
                 $structured_data = [
+                    'currency' => $user_payment_details['currency'],
                     'payment_id' => $transaction_reference,
                     'identity_id' => $info['email'] ?? $info['username'] ?? $info['tag'] ?? $info['phone'] ?? $transaction_reference,
                 ];
@@ -390,9 +331,8 @@ class DepositController extends Controller
                 break;
         }
 
-        if ($structured_data) {
-            $structured_data = json_encode($structured_data);
-        }
+        $structured_data['base_currency'] = $user_payment_details['base_currency'];
+        $structured_data['method_version'] = $user_payment_details['method_version'];
 
 
 
@@ -407,14 +347,23 @@ class DepositController extends Controller
         $deposit->total_amount = $user_payment_details['total_amount'];
         $deposit->exchange_rate = $user_payment_details['exchange_rate'];
         $deposit->transaction_reference = $transaction_reference;
-        $deposit->transaction_hash = $request->transaction_hash ?? $transaction_reference;
-        $deposit->payment_proof = $proofPath;
-        $deposit->expires_at = now()->addHours(getSetting('deposit_expires_in'))->timestamp;
+        $deposit->transaction_hash = $validated['transaction_hash'] ?? $transaction_reference;
+        $deposit->expires_at = $user_payment_details['expires_at'];
         $deposit->currency = $user_payment_details['currency'];
-        $deposit->structured_data = $structured_data;
+        $deposit->structured_data = json_encode($structured_data, JSON_THROW_ON_ERROR);
         $deposit->auto_res_dump = null;
         $deposit->status = 'pending';
-        $deposit->save();
+        $proofPath = $request->file('proof')->store(DepositProof::DIRECTORY, 'local');
+        abort_if($proofPath === false, 503, __('Payment proof could not be stored.'));
+        $deposit->payment_proof = $proofPath;
+
+        try {
+            $deposit->save();
+        } catch (\Throwable $error) {
+            Storage::disk('local')->delete($proofPath);
+
+            throw $error;
+        }
 
 
         // remove user payment details from session
@@ -425,7 +374,7 @@ class DepositController extends Controller
         $body = __("Your deposit of :amount :currency has been initiated. Please complete the payment within :hours hours.", [
             'amount' => $deposit->total_amount,
             'currency' => $deposit->currency,
-            'hours' => getSetting('deposit_expires_in')
+            'hours' => max(1, (int) ceil(($deposit->expires_at - now()->timestamp) / 3600))
         ], auth()->user()->lang);
         recordNotificationMessage(auth()->user(), $title, $body);
 
@@ -440,6 +389,37 @@ class DepositController extends Controller
             'redirect' => route('user.deposits.index')
         ]);
 
+    }
+
+    private function manualCurrency(PaymentMethod $method, string $baseCurrency): string
+    {
+        $info = json_decode($method->payment_information, true);
+        $required = match ($method->type) {
+            'crypto' => ['wallet_address', 'network', 'currency'],
+            'bank_transfer' => ['bank_name', 'account_holder', 'account_number'],
+            'digital_wallet' => [],
+            default => null,
+        };
+        abort_unless(is_array($info) && $required !== null, 422, __('Payment method configuration is invalid.'));
+        foreach ($required as $key) {
+            abort_unless(is_string($info[$key] ?? null) && trim($info[$key]) !== '', 422,
+                __('Payment method configuration is invalid.'));
+        }
+        $currency = $info['currency'] ?? $baseCurrency;
+        abort_unless(DepositCheckout::currency($currency), 422, __('Payment currency is invalid.'));
+
+        return $currency;
+    }
+
+    private function manualQuote(array $selection, array $terms, string $currency): array
+    {
+        $quote = $selection['quote'] ?? [];
+        abort_unless(is_array($quote) && array_intersect_key($quote, $terms) === $terms
+            && ($quote['currency'] ?? null) === $currency
+            && DepositCheckout::number($quote['converted_amount'] ?? null)
+            && DepositCheckout::number($quote['exchange_rate'] ?? null), 422, __('Start a new deposit to refresh the quote.'));
+
+        return $quote;
     }
 
     // cancel Manual Payment
@@ -468,12 +448,18 @@ class DepositController extends Controller
             return redirect()->route('user.deposits.index')->with('error', __('Deposit not found'));
         }
 
-        // only proceed if the payment status is "pending 
-        // if ($deposit->status != 'pending') {
-        //     return redirect()->route('user.deposits.index')->with('error', __('Deposit already processed, Please initiate a new payment to proceed'));
-        // }
-
-        //just handle manual for now
+        $payment_method = $deposit->paymentMethod;
+        $instructions = json_decode($deposit->structured_data, true);
+        if (!$payment_method || $pay !== 'manual' || !DepositCheckout::manualMethod($payment_method->id)
+            || !is_array($instructions)
+            || $deposit->status !== 'pending' || $deposit->expires_at <= now()->timestamp
+            || !DepositCheckout::currency($deposit->currency)
+            || !DepositCheckout::number($deposit->getRawOriginal('amount'))
+            || !DepositCheckout::number($deposit->getRawOriginal('converted_amount'))
+            || !DepositCheckout::number($deposit->getRawOriginal('total_amount'))
+            || !DepositCheckout::number($deposit->getRawOriginal('exchange_rate'))) {
+            return redirect()->route('user.deposits.index')->with('error', __('This deposit cannot be resumed.'));
+        }
 
         $template = config('site.template');
         $dynamic_name_derived_from_pay = ucfirst($pay);
@@ -488,8 +474,6 @@ class DepositController extends Controller
             "exchange_rate" => $deposit->exchange_rate,
             "currency" => $deposit->currency
         ];
-        $payment_method = $deposit->paymentMethod;
-
         return view("templates.$template.blades.user.deposits.general", compact(
             'page_title',
             'user_payment_details',
@@ -500,6 +484,15 @@ class DepositController extends Controller
 
     }
 
+
+    public function proof(Request $request)
+    {
+        $deposit = $request->user()->deposits()
+            ->where('transaction_reference', $request->route('transaction_reference'))
+            ->firstOrFail();
+
+        return DepositProof::response($deposit->payment_proof);
+    }
 
     // donwload receipt
     public function downloadReceipt(Request $request)
@@ -578,11 +571,16 @@ class DepositController extends Controller
             $direction = 'desc';
         }
 
-        $query->orderBy($sort, $direction);
+        if ($sort === 'amount') {
+            $query->orderByRaw('CAST(amount AS DECIMAL(65, 30)) '.$direction);
+        } else {
+            $query->orderBy($sort, $direction);
+        }
+        $query->orderByDesc('id');
 
         $deposits = $query->paginate(getSetting('pagination', 15))->appends($request->all());
 
-        $payment_methods = PaymentMethod::where('status', 1)->get();
+        $payment_methods = PaymentMethod::where('status', 'enabled')->get();
 
         $template = config('site.template');
         $page_title = __(ucfirst($scopeName) . ' Deposits');

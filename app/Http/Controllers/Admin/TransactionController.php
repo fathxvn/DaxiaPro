@@ -304,29 +304,13 @@ class TransactionController extends Controller
         return view("templates.$template.blades.admin.transactions", compact('page_title', 'transactions', 'stats', 'types', 'graph_data', 'type_chart_data'));
     }
 
-    /**
-     * Delete a transaction.
-     */
-    public function delete($id)
+    public function delete()
     {
-        $transaction = Transaction::findOrFail($id);
-        $transaction->delete();
-
-        return response()->json(['success' => true, 'message' => __('Transaction deleted successfully.')]);
+        abort(409, __('Transaction history is retained.'));
     }
 
-    /**
-     * Bulk delete transactions.
-     */
-    public function bulkDelete(\Illuminate\Http\Request $request)
+    public function bulkDelete()
     {
-        $request->validate([
-            'ids' => 'required|array',
-            'ids.*' => 'exists:transactions,id',
-        ]);
-
-        Transaction::whereIn('id', $request->ids)->delete();
-
-        return response()->json(['success' => true, 'message' => __('Selected transactions deleted successfully.')]);
+        abort(409, __('Transaction history is retained.'));
     }
 }

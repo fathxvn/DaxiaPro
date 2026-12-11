@@ -11,39 +11,7 @@
                 {{ __('Sign in to access your dashboard.') }}</p>
         </div>
 
-        {{-- Login Options Selection --}}
-        <div id="auth-selection" class="space-y-3" @if ($only_email) style="display: none;" @endif>
-            @foreach ($login_methods as $method => $data)
-                @if ($method === 'email')
-                    <button type="button" onclick="toggleEmailForm()"
-                        class="flex items-center justify-center gap-3 w-full bg-slate-800/50 text-white border border-white/10 font-semibold py-3 px-4 rounded-xl shadow-sm transition-all duration-300 transform hover:-translate-y-0.5 hover:bg-slate-800/80 cursor-pointer">
-                        {!! $data['icon'] !!}
-                        <span>{{ __('Continue with Username') }}</span>
-                    </button>
-                @else
-                    <a href="{{ route('user.login.social', ['provider' => $method]) }}"
-                        class="flex items-center justify-center gap-3 w-full {{ $method === 'google' ? 'bg-white text-slate-900 border-slate-200 hover:bg-slate-50' : 'bg-slate-800/50 text-white border-white/10 hover:bg-slate-800/80' }} font-semibold py-3 px-4 rounded-xl shadow-sm transition-all duration-300 transform hover:-translate-y-0.5 border cursor-pointer">
-                        {!! $data['icon'] !!}
-                        <span>{{ __('Continue with ' . $data['name']) }}</span>
-                    </a>
-                @endif
-            @endforeach
-        </div>
-
-        {{-- Username Login Form Container --}}
-        <div id="email-login-container" @if (!$only_email) style="display: none;" @endif class="space-y-6">
-            @if (!$only_email)
-                <button type="button" onclick="toggleSelection()"
-                    class="text-accent-primary hover:text-accent-glow text-sm flex items-center gap-2 transition-colors cursor-pointer group">
-                    <svg class="w-4 h-4 transform group-hover:-translate-x-1 transition-transform" fill="none"
-                        stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7">
-                        </path>
-                    </svg>
-                    {{ __('Back to options') }}
-                </button>
-            @endif
-
+        <div class="space-y-6">
             <form action="{{ route('user.login.validate') }}" method="POST" class="ajax-form space-y-4"
                 data-action="redirect">
                 @csrf
@@ -119,16 +87,4 @@
     @if (getSetting('google_recaptcha') == 'enabled')
         {!! NoCaptcha::renderJs() !!}
     @endif
-
-    <script>
-        function toggleEmailForm() {
-            document.getElementById('auth-selection').style.display = 'none';
-            document.getElementById('email-login-container').style.display = 'block';
-        }
-
-        function toggleSelection() {
-            document.getElementById('auth-selection').style.display = 'block';
-            document.getElementById('email-login-container').style.display = 'none';
-        }
-    </script>
 @endsection

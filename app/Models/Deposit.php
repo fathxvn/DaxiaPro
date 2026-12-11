@@ -26,10 +26,23 @@ class Deposit extends Model
     ];
 
 
-    // cast
+    public function postingReference(): string
+    {
+        return 'deposit:'.$this->id;
+    }
+
+    public static function decimalPlaces(): int
+    {
+        $scale = filter_var(getSetting('decimal_places', 2), FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 0, 'max_range' => 8],
+        ]);
+
+        return $scale === false ? 2 : $scale;
+    }
+
     protected function casts(): array
     {
-        $decimal_places = getSetting('decimal_places');
+        $decimal_places = self::decimalPlaces();
         return [
             'amount' => 'decimal:' . $decimal_places,
             // 'converted_amount' =>  //

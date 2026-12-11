@@ -1,0 +1,76 @@
+name: Staging FTPS Preflight
+
+on:
+  push:
+    branches:
+      - feat/deposit-dxp-development
+    paths:
+      - .github/workflows/staging-ftps-preflight.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-ftps-preflight
+  cancel-in-progress: false
+
+jobs:
+  verify-ftps:
+    name: Verify staging FTPS access (read-only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Verify credentials and read-only FTPS connection
+        env:
+          STAGING_FTP_HOST: ${{ secrets.STAGING_FTP_HOST }}
+          STAGING_FTP_PORT: ${{ secrets.STAGING_FTP_PORT }}
+          STAGING_FTP_USERNAME: ${{ secrets.STAGING_FTP_USERNAME }}
+          STAGING_FTP_PASSWORD: ${{ secrets.STAGING_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import ssl
+          from ftplib import FTP_TLS
+
+          host = os.environ.get("STAGING_FTP_HOST", "").strip()
+          username = os.environ.get("STAGING_FTP_USERNAME", "").strip()
+          password = os.environ.get("STAGING_FTP_PASSWORD", "")
+          port_text = os.environ.get("STAGING_FTP_PORT", "").strip()
+
+          if not all((host, username, password, port_text)):
+              raise SystemExit("One or more STAGING_FTP_* secrets are missing.")
+
+          try:
+              port = int(port_text)
+          except ValueError:
+              raise SystemExit("STAGING_FTP_PORT must be a number.") from None
+
+          if not 1 <= port <= 65535:
+              raise SystemExit("STAGING_FTP_PORT is outside the valid range.")
+
+          ftp = FTP_TLS(context=ssl.create_default_context(), timeout=25)
+          connected = False
+
+          try:
+              ftp.connect(host, port)
+              connected = True
+              ftp.login(user=username, passwd=password)
+              ftp.prot_p()
+
+              remote_root = ftp.pwd()
+              entries = ftp.nlst()
+
+              print("FTPS control connection: PASS")
+              print("FTPS protected data channel: PASS")
+              print("Remote directory listing: PASS")
+              print(f"FTP account root: {remote_root}")
+              print(f"Visible entries: {len(entries)}")
+              print("No files or directories were uploaded, changed, or deleted.")
+          finally:
+              if connected:
+                  try:
+                      ftp.quit()
+                  except Exception:
+                      ftp.close()
+          PY

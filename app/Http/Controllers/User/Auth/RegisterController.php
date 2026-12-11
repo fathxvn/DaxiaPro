@@ -26,50 +26,31 @@ class RegisterController extends Controller
 
         $throttle = false;
         if (session('register_info')) {
-            $otp_id = session('register_info')['otp_id'];
-            if (cache()->has('resend_throttle_' . $otp_id)) {
+            if (!session()->has(['register_info.username', 'register_info.otp_id'])) {
+                session()->forget('register_info');
+            } elseif (cache()->has('resend_throttle_' . session('register_info.otp_id'))) {
                 $throttle = true;
             }
         }
 
-        // Dynamic login methods
-        $login_methods = json_decode(getSetting('login_methods'), true);
-
-        if (config('app.env') == 'sandbox') {
-            // change all to enabled
-            foreach ($login_methods as $key => $method) {
-                $login_methods[$key]['status'] = 'enabled';
-            }
-        }
-
-        // Filter out disabled methods
-        $login_methods = array_filter($login_methods, function ($method) {
-            return isset($method['status']) && $method['status'] === 'enabled';
-        });
-
-        // if only email is enabled, show the email login form
-        $only_email = count($login_methods) === 1 && isset($login_methods['email']);
-
-        return view("templates.$template.blades.user.auth.register", compact('page_title', 'throttle', 'login_methods', 'only_email'));
+        return view("templates.$template.blades.user.auth.register", compact('page_title', 'throttle'));
     }
 
 
     // validate registration
     public function registerValidate(Request $request)
     {
-        //in sandbox only login using google
         if (config('app.env') == 'sandbox') {
             return response()->json([
                 'status' => 'error',
-                'message' => __('Registration with email is disabled in sandbox mode. Please register with Google.'),
+                'message' => __('Password registration is disabled in sandbox mode.'),
 
             ], 401);
         }
         $google_recaptcha = getSetting('google_recaptcha');
 
         $rules = [
-            'username' => ['required', 'string', 'min:3', 'max:191', 'regex:/\A[A-Za-z0-9_]+\z/', 'unique:users,username'],
-            'email' => 'nullable|email|max:255|unique:users,email',
+            ...$this->identityRules(),
             'password' => validPassword(),
             'referral_code' => 'nullable|string|max:255',
         ];
@@ -79,7 +60,6 @@ class RegisterController extends Controller
         }
 
         $validated = $request->validate($rules);
-        $validated['email'] = $validated['email'] ?? null;
         // Preserve the existing name-dependent database and mail code.
         $validated['first_name'] = $validated['username'];
         $validated['last_name'] = '';
@@ -100,8 +80,7 @@ class RegisterController extends Controller
         $validated['referrer_id'] = $referrer_id;
         $validated['balance'] = getSetting('welcome_bonus');
 
-        // Email is optional: verification can only run when an email is supplied.
-        if (!$validated['email'] || getSetting('email_verification') === 'disabled') {
+        if (getSetting('email_verification') === 'disabled') {
             $this->storeUser($validated);
             return response()->json([
                 'status' => 'success',
@@ -110,7 +89,7 @@ class RegisterController extends Controller
             ]);
         }
 
-        $validated['otp_id'] = str_replace(['.', '@', '+'], '_', $validated['email']);
+        $validated['otp_id'] = (string) Str::uuid();
         session()->put('register_info', $validated);
 
         // generate otp code, numeric 6 digit
@@ -148,21 +127,26 @@ class RegisterController extends Controller
     }
 
 
+    private function identityRules(): array
+    {
+        return [
+            'username' => ['required', 'string', 'min:3', 'max:191', 'regex:/\A[A-Za-z0-9_]+\z/', 'unique:users,username'],
+            'email' => 'required|email|max:255|unique:users,email',
+        ];
+    }
+
     // store the user
     private function storeUser($validated)
     {
         // Availability may have changed while waiting for email verification.
-        validator($validated, [
-            'username' => ['required', 'string', 'min:3', 'max:191', 'regex:/\A[A-Za-z0-9_]+\z/', 'unique:users,username'],
-            'email' => 'nullable|email|max:255|unique:users,email',
-        ])->validate();
+        validator($validated, $this->identityRules())->validate();
 
         $locale = Session::get('locale') ?? config('app.locale');
         $user = new User();
         $user->first_name = $validated['first_name'];
         $user->last_name = $validated['last_name'];
         $user->username = $validated['username'];
-        $user->email = $validated['email'] ?? null;
+        $user->email = $validated['email'];
         $user->password = Hash::make($validated['password']);
         $user->referral_code = $this->generateReferralCode();
         $user->referrer_id = $validated['referrer_id'];
@@ -233,7 +217,7 @@ class RegisterController extends Controller
     public function emailVerification(Request $request)
     {
         $register_info = session()->get('register_info');
-        if (!$register_info || empty($register_info['email']) || empty($register_info['otp_id'])) {
+        if (!isset($register_info['username'], $register_info['email'], $register_info['otp_id'])) {
             return response()->json([
                 'status' => 'error',
                 'message' => __('Session expired, please register again'),
@@ -288,7 +272,7 @@ class RegisterController extends Controller
     {
         $register_info = session()->get('register_info');
 
-        if (!$register_info || empty($register_info['email']) || empty($register_info['otp_id'])) {
+        if (!isset($register_info['username'], $register_info['email'], $register_info['otp_id'])) {
             return response()->json([
                 'status' => 'error',
                 'message' => __('Session expired, please register again'),

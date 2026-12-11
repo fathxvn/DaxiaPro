@@ -107,3 +107,44 @@ Seluruh kebutuhan baru dicatat sebagai requirement client dan belum merupakan pe
 Pada tahap review awal, ledger DXP tetap menggunakan akun dummy dan poin non-moneter. Tidak ada perubahan saldo finansial member, penerbitan DXP bernilai uang, ataupun integrasi pembayaran sungguhan.
 
 Implementasi finansial membutuhkan keputusan bisnis, verifikasi kelayakan, serta pengujian tambahan sebelum aktivasi.
+
+## DXP-05 admin USD adjustment decision brief
+
+The standalone member-wallet credit and debit route remains held. The existing fixture verified HTTP 401 for guests and members, 403 for an admin without OTP, and 409 for an OTP-verified admin, including malformed and repeated submissions. The requests left balances, postings and history unchanged. Authorized history remained readable. The historical writer committed the wallet balance before inserting transaction history. The paired manual deposit approval establishes an atomic posting pattern for deposits. Standalone adjustments still require their own policy and reconciliation design. [Hold regression](../../tests/Feature/DepositConsistencyTest.php) · [Accounting evidence](../audit/deposit-f3-a.md)
+
+| Decision | Owner sign-off needed |
+| --- | --- |
+| Authorization | Name the roles that can submit, approve, reverse and review. Define member scope, active status, OTP and impersonation rules, and who grants or revokes access. |
+| Reasons and limits | Approve allowed credit and debit reasons, supporting evidence, minimum and maximum amounts, cumulative limits and time windows, and permitted balance outcomes. Specify how blocked or insufficient-balance requests should be handled. |
+| Approval | Decide which actions or thresholds require a second approver, whether self-approval is barred, and how pending, rejected, expired and cancelled requests are recorded. Confirm when a decision may post. |
+| Precision | Confirm USD storage scale, accepted input precision, rounding or rejection rules, and handling of historical values. Confirm how USD is identified when the wallet displays a configured currency. |
+| Reversals | Specify who may authorize an offsetting posting linked to the original, when partial or repeated reversals are allowed, and how disputes or insufficient funds are handled. Preserve original postings. |
+| Audit history | Approve immutable fields such as actor, approver, target, reason, evidence reference, amount, prior and resulting balance, timestamp and request ID. Set visibility, retention and legal holds. |
+| Reconciliation | Assign an owner and cadence, identify all writers to the wallet, and decide how to investigate missing, duplicate or ambiguous history. Use diagnostic results as review evidence. Approve any corrective postings separately. |
+
+After sign-off, the proposed acceptance work is to verify one immutable posting and the corresponding balance change in one transaction, using a stable request identity. Synthetic tests should cover replay, competing requests, rollback on posting failure, unauthorized access and preservation of original entries during reversals. Compatibility with the applied schema and other wallet writers requires an authorized baseline. The current hold stays in place.
+
+## DXP-09 admin ROI configuration
+
+**Requirement Clarification.** The client requests a manually configurable ROI of approximately 1%, with lower or higher percentages possible. Treat 1% as an example pending confirmation of the period, basis and intended use.
+
+- Confirm what the percentage represents, the eligible product and members, the principal or other calculation basis, and whether the figure expresses an estimate or an amount payable. Define the period, simple or compounded treatment, precision, rounding, and any proration or exclusions.
+- Confirm change limits and effective dates, the time zone and treatment of existing positions, and how to correct or roll back a configuration change. Decide whether prior terms are grandfathered and how versions are retained.
+- Define who may propose, approve and publish a rate, whether independent approval is required, and what immutable change history is visible to administrators.
+- Approve the member-facing disclosure, including rate period and basis, effective date, change notices, applicable terms, and any risks or conditions. Have qualified legal and compliance reviewers confirm the product classification, relevant jurisdictions, permitted claims and required disclosures. Obtain owner sign-off on funding and operational feasibility before any posting design.
+- Review how this requirement would relate to the existing investment plans, position terms and scheduler only after the intended scope is confirmed. Financial return calculation and activation stay outside this item while requirements are unresolved. [Existing investment flow evidence](../audit/financial-architecture-review.md)
+
+## Consolidated owner decision gate
+
+Local synthetic implementations and defensive checks are complete where stated in Project 5. The following owner decisions are the remaining gates; no financial behavior or activation is authorized by this brief.
+
+| Project items | Decisions or evidence required before further work |
+| --- | --- |
+| DXP-01 / DXP-02 | Confirm whether email is required, MFA and recovery for accounts without email, and the hosted browser/compatibility baseline. |
+| DXP-03 | Approve USDT network and provider contract, callback authentication/replay/retry behavior, and late/partial/disputed/refunded-payment reconciliation. Provide the authorized host evidence for proof denial and paired Deposit/Accounting acceptance. |
+| DXP-04 | Approve DXP units and limits, USD display semantics and any valuation/rounding relationship, and reconciliation with existing balance writers. |
+| DXP-05 / DXP-06 / DXP-07 | Approve role separation and authorization, reasons/evidence, limits and precision, second approval, reversal rules, immutable audit visibility/retention, and operator/member scope. USD adjustments remain held. DXP-06 synthetic validation-error browser focus and DXP-07 history keyboard access are verified locally. |
+| DXP-08 | Supply version-matched native P2P source; decide public recipient identity and enumeration protections, transfer precision/limits, confirmation, reversal/dispute policy, and required compliance/product approval. |
+| DXP-09 | Define what ROI means, its calculation basis and period, estimate versus payable status, effective dates and treatment of existing positions, authorization/history, member disclosures, legal/compliance requirements, and funding feasibility. |
+
+Until the relevant decisions and evidence are supplied, stop feature implementation at the existing non-monetary, synthetic boundary. Keep DXP disabled by default; do not activate gateways, settlement, financial adjustments, transfers, or return calculations.

@@ -38,9 +38,9 @@ class DepositController extends Controller
     {
         $request->validate([
             'min_deposit' => 'required|numeric|min:0',
-            'max_deposit' => 'required|numeric|min:0',
+            'max_deposit' => 'required|numeric|gt:0|gte:min_deposit',
             'deposit_fee' => 'required|numeric|min:0',
-            'deposit_expires_at' => 'required|numeric|min:1',
+            'deposit_expires_at' => 'required|integer|min:1',
         ]);
 
         $settings = [
@@ -83,31 +83,33 @@ class DepositController extends Controller
 
     public function delete($id)
     {
-        $gateway = PaymentMethod::findOrFail($id);
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($id) {
+            $gateway = PaymentMethod::query()->lockForUpdate()->findOrFail($id);
 
-        if ($gateway->class !== 'manual') {
+            if ($gateway->class !== 'manual') {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => __('Only manual gateways can be deleted.')
+                ], 403);
+            }
+
+            if ($gateway->deposits()->exists()) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => __(
+                        'This payment method has deposit history and cannot '
+                        . 'be deleted. Please disable it instead.'
+                    ),
+                ], 409);
+            }
+
+            $gateway->delete();
+
             return response()->json([
-                'status' => 'error',
-                'message' => __('Only manual gateways can be deleted.')
-            ], 403);
-        }
-
-        if ($gateway->deposits()->exists()) {
-            return response()->json([
-                'status' => 'error',
-                'message' => __(
-                    'This payment method has deposit history and cannot '
-                    . 'be deleted. Please disable it instead.'
-                ),
-            ], 409);
-        }
-
-        $gateway->delete();
-
-        return response()->json([
-            'status' => 'success',
-            'message' => __('Gateway deleted successfully.')
-        ]);
+                'status' => 'success',
+                'message' => __('Gateway deleted successfully.')
+            ]);
+        }, 3);
     }
 
     public function create()

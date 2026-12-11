@@ -247,9 +247,24 @@ class UserController extends Controller
         try {
             switch ($action) {
                 case 'delete':
-                    \App\Models\User::whereIn('id', $ids)->delete();
-                    $message = __(':count users deleted successfully.', ['count' => count($ids)]);
-                    break;
+                    return \DB::transaction(function () use ($ids) {
+                        $users = \App\Models\User::whereKey($ids)->orderBy('id')->lockForUpdate()->get();
+                        $keys = $users->modelKeys();
+                        if (\App\Models\Deposit::whereIn('user_id', $keys)->exists()
+                            || \App\Models\Transaction::whereIn('user_id', $keys)->exists()) {
+                            return response()->json([
+                                'success' => false,
+                                'message' => __('Accounts with deposit or transaction history cannot be deleted.'),
+                            ], 409);
+                        }
+
+                        $deleted = \App\Models\User::whereKey($keys)->delete();
+
+                        return response()->json([
+                            'success' => true,
+                            'message' => __(':count users deleted successfully.', ['count' => $deleted]),
+                        ]);
+                    }, 3);
                 case 'ban':
                     $users = \App\Models\User::whereIn('id', $ids)->get();
                     foreach ($users as $user) {
@@ -371,65 +386,11 @@ class UserController extends Controller
             'last_login'
         ));
     }
-    public function creditDebit(Request $request, $id)
+    public function creditDebit()
     {
-        $request->validate([
-            'type' => 'required|in:credit,debit',
-            'amount' => 'required|numeric|gt:0',
-            'description' => 'nullable|string|max:255'
-        ]);
-
-        $user = \App\Models\User::findOrFail($id);
-        $amount = $request->amount;
-        $type = $request->type;
-        $description = $request->description;
-
-        if (!$description) {
-            $description = $type == 'credit' ? 'Manual Credit' : 'Manual Debit';
-        }
-
-        if ($type == 'debit' && $user->balance < $amount) {
-            return response()->json([
-                'success' => false,
-                'message' => __('Insufficient balance for debit operation.')
-            ], 422);
-        }
-
-        try {
-            \DB::beginTransaction();
-
-            if ($type == 'credit') {
-                $user->balance += $amount;
-            } else {
-                $user->balance -= $amount;
-            }
-
-            $user->save();
-
-
-
-            \DB::commit();
-            $user->refresh();
-            $currency = getSetting('currency');
-            $ref = \Str::orderedUuid();
-
-            recordTransaction($user, $amount, $currency, $amount, $currency, 1, $type, 'completed', $ref, $description, $user->balance);
-            $title = __($description, [], $user->lang);
-            $body = __('Your balance has been adjusted by admin. Amount: :amount :currency', ['amount' => $amount, 'currency' => $currency], $user->lang);
-            recordNotificationMessage($user, $title, $body);
-
-            return response()->json([
-                'success' => true,
-                'message' => __('User balance adjusted successfully.')
-            ]);
-        } catch (\Exception $e) {
-            \DB::rollBack();
-            return response()->json([
-                'success' => false,
-                'message' => __('An error occurred while adjusting balance.')
-            ], 500);
-        }
+        abort(409, __('Manual balance adjustments require an approved accounting workflow.'));
     }
+
     public function loginAs($id)
     {
         $user = \App\Models\User::findOrFail($id);

@@ -22,11 +22,6 @@ class OtpVerified
             return $next($request);
         }
 
-        // Email is optional; an account without email cannot receive email OTP.
-        if ($request->user() && !$request->user()->email) {
-            return $next($request);
-        }
-
         // if its coming from admin, return
         if (auth()->guard('admin')->check() && session()->has('admin_impersonation')) {
             return $next($request);

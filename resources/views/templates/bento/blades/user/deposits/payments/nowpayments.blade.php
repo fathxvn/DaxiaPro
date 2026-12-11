@@ -1,13 +1,6 @@
 @extends('templates.bento.blades.layouts.user')
 
 @section('content')
-    @php
-        $currencies = json_decode($payment_method->payment_information, true);
-        $enabledCurrencies = array_filter($currencies, function ($c) {
-            return ($c['status'] ?? 'disabled') === 'enabled';
-        });
-    @endphp
-
     <div class="flex flex-col h-full space-y-8 animate-fade-up">
         <!-- Header & Stats -->
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">

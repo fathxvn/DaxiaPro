@@ -134,7 +134,7 @@
                                             </span>
                                             {{-- {{ dd($user_payment_details) }} --}}
                                             <span
-                                                class="text-xs font-bold text-accent-primary uppercase tracking-widest">{{ $info['currency'] }}</span>
+                                                class="text-xs font-bold text-accent-primary uppercase tracking-widest">{{ $user_payment_details['currency'] }}</span>
                                         </div>
 
                                         <button
@@ -182,7 +182,7 @@
                                             <div class="bg-[#0f1115] border border-white/10 rounded-xl p-4">
                                                 <p class="text-[10px] uppercase font-bold text-text-secondary mb-1">
                                                     {{ __('Asset') }}</p>
-                                                <p class="text-white font-bold">{{ $info['currency'] }}</p>
+                                                <p class="text-white font-bold">{{ $user_payment_details['currency'] }}</p>
                                             </div>
                                         @endif
                                     </div>
@@ -201,7 +201,7 @@
                                     </span>
                                     {{-- {{ dd($user_payment_details) }} --}}
                                     <span
-                                        class="text-xs font-bold text-accent-primary uppercase tracking-widest">{{ $info['currency'] }}</span>
+                                        class="text-xs font-bold text-accent-primary uppercase tracking-widest">{{ $user_payment_details['currency'] }}</span>
                                 </div>
 
                                 <button
@@ -280,7 +280,7 @@
                                         </span>
                                         {{-- {{ dd($user_payment_details) }} --}}
                                         <span
-                                            class="text-xs font-bold text-accent-primary uppercase tracking-widest">{{ $info['currency'] }}</span>
+                                            class="text-xs font-bold text-accent-primary uppercase tracking-widest">{{ $user_payment_details['currency'] }}</span>
                                     </div>
 
                                     <button
@@ -426,7 +426,7 @@
                                     </span>
                                     {{-- {{ dd($user_payment_details) }} --}}
                                     <span
-                                        class="text-xs font-bold text-accent-primary uppercase tracking-widest">{{ $info['currency'] }}</span>
+                                        class="text-xs font-bold text-accent-primary uppercase tracking-widest">{{ $user_payment_details['currency'] }}</span>
                                 </div>
 
                                 <button

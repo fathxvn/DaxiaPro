@@ -34,8 +34,6 @@ Route::middleware(['guest'])->group(function () {
     Route::post('/register-cancel', [RegisterController::class, 'registerCancel'])->name('register-cancel');
     Route::get('/login', [LoginController::class, 'index'])->name('login');
     Route::post('/login', [LoginController::class, 'loginValidate'])->name('login.validate');
-    Route::get('/login/{provider}', [LoginController::class, 'redirectToSocial'])->name('login.social');
-    Route::get('/login/{provider}/callback', [LoginController::class, 'handleSocialCallback'])->name('login.social.callback');
 
     // Forgot Password
     Route::get('/forgot-password', [LoginController::class, 'forgotPassword'])->name('forgot-password');
@@ -80,13 +78,14 @@ Route::prefix('user')->middleware(['auth', 'otp.verified', 'user.status', 'user.
         Route::post('/new/manual/cancel', [DepositController::class, 'manualPaymentCancel'])->name('new.manual-cancel');
         Route::get("/view/{transaction_reference}", [DepositController::class, 'viewDeposit'])->name('view');
         Route::get('pay/{pay}/{transaction_reference}', [DepositController::class, 'payNow'])->name('pay');
+        Route::get('proof/{transaction_reference}', [DepositController::class, 'proof'])->name('proof');
         Route::get('receipt/{transaction_reference}', [DepositController::class, 'downloadReceipt'])->name('receipt');
 
         // Third Party payments
         Route::prefix('new')->name('new.')->group(function () {
             // Nowpayments
-            Route::get('/nowpayments', [NowpaymentController::class, 'index'])->name('nowpayments');
-            Route::post('/nowpayments', [NowpaymentController::class, 'nowpaymentsValidate'])->name('nowpayments-validate');
+            Route::get('/nowpayments', [NowpaymentController::class, 'onHold'])->name('nowpayments');
+            Route::post('/nowpayments', [NowpaymentController::class, 'onHold'])->name('nowpayments-validate');
         });
     });
 

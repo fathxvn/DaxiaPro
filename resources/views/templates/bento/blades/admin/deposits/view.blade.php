@@ -37,11 +37,13 @@
                     {{ $statusLabel }}
                 </span>
 
-                <button type="button"
-                    class="btn-edit-status px-6 py-2 bg-accent-primary hover:bg-accent-primary/90 text-white font-bold rounded-xl transition-all shadow-lg shadow-accent-primary/20 cursor-pointer"
-                    data-id="{{ $deposit->id }}" data-status="{{ $deposit->status }}">
-                    {{ __('Update Status') }}
-                </button>
+                @if ($deposit->status === 'pending' && $deposit->expires_at > now()->timestamp && $deposit->paymentMethod?->pay === 'manual')
+                    <button type="button"
+                        class="btn-edit-status px-6 py-2 bg-accent-primary hover:bg-accent-primary/90 text-white font-bold rounded-xl transition-all shadow-lg shadow-accent-primary/20 cursor-pointer"
+                        data-id="{{ $deposit->id }}">
+                        {{ __('Update Status') }}
+                    </button>
+                @endif
             </div>
         </div>
 
@@ -216,11 +218,11 @@
                             {{ __('Payment Proof') }}</h3>
                         <div
                             class="rounded-xl overflow-hidden border border-white/10 bg-black/40 group relative h-56 cursor-pointer relative z-10 shadow-inner">
-                            <img src="{{ asset('storage/' . $deposit->payment_proof) }}" alt="Proof"
+                            <img src="{{ route('admin.deposits.proof', $deposit->id) }}" alt="Proof"
                                 class="w-full h-full object-cover opacity-60 group-hover:opacity-100 group-hover:scale-105 transition-all duration-500">
                             <div
                                 class="absolute inset-0 flex items-center justify-center bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity duration-300 backdrop-blur-sm">
-                                <a href="{{ asset('storage/' . $deposit->payment_proof) }}" target="_blank"
+                                <a href="{{ route('admin.deposits.proof', $deposit->id) }}" target="_blank"
                                     class="px-5 py-2.5 bg-white/10 hover:bg-white text-white hover:text-black font-bold tracking-wide rounded-xl transform scale-90 group-hover:scale-100 transition-all border border-white/20 hover:border-transparent flex items-center gap-2">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -290,36 +292,6 @@
                     </div>
                 </div>
 
-                <div class="relative group cursor-pointer btn-delete-deposit" data-id="{{ $deposit->id }}">
-                    <div
-                        class="absolute inset-0 bg-red-500/10 rounded-2xl blur-xl group-hover:bg-red-500/20 transition-all opacity-0 group-hover:opacity-100">
-                    </div>
-                    <div
-                        class="bg-[#1E293B] hover:bg-red-500/10 border border-white/5 hover:border-red-500/30 rounded-2xl p-4 flex items-center justify-between transition-all relative z-10">
-                        <div class="flex items-center gap-3">
-                            <div
-                                class="p-2 bg-red-500/10 text-red-400 rounded-lg group-hover:bg-red-500 group-hover:text-white transition-colors">
-                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16">
-                                    </path>
-                                </svg>
-                            </div>
-                            <div>
-                                <h4 class="text-white font-bold text-sm group-hover:text-red-400 transition-colors">
-                                    {{ __('Delete Deposit') }}</h4>
-                                <p class="text-[10px] text-text-secondary mt-0.5">
-                                    {{ __('Permanently remove this record') }}</p>
-                            </div>
-                        </div>
-                        <svg class="w-4 h-4 text-text-secondary group-hover:text-red-400 group-hover:translate-x-1 transition-all"
-                            fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7">
-                            </path>
-                        </svg>
-                    </div>
-                </div>
-
             </div>
         </div>
     </div>
@@ -372,14 +344,11 @@
                                 <input type="hidden" name="status" id="edit-status-value">
                                 <div
                                     class="dropdown-menu absolute z-[120] mt-2 w-full bg-slate-900/98 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-2xl py-2 hidden animate-in fade-in slide-in-from-top-2 duration-200">
-                                    @foreach (['pending', 'partial_payment', 'completed', 'failed'] as $st)
+                                    @foreach (['completed', 'failed'] as $st)
                                         <div class="dropdown-option px-4 py-3 text-sm text-slate-400 hover:bg-white/5 hover:text-white transition-colors cursor-pointer capitalize font-medium"
                                             data-value="{{ $st }}">
-                                            @if ($st == 'partial_payment')
-                                                {{ __('Partial Payment') }}
-                                            @else
-                                                {{ ucfirst($st) }}
-                                            @endif
+
+                                                {{ __(ucfirst($st)) }}
                                         </div>
                                     @endforeach
                                 </div>
@@ -398,41 +367,6 @@
         </div>
     </div>
 
-    {{-- Delete Confirmation Modal --}}
-    <div id="delete-modal" class="fixed inset-0 z-[100] hidden overflow-y-auto">
-        <div class="flex min-h-screen items-center justify-center p-4 text-center">
-            <div class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm transition-opacity modal-close cursor-pointer">
-            </div>
-
-            <div
-                class="relative w-full max-w-md transform rounded-3xl bg-secondary border border-white/10 p-8 text-left shadow-2xl transition-all">
-                <div
-                    class="absolute inset-0 bg-[url('{{ asset('/assets/images/noise.svg') }}')] opacity-10 pointer-events-none rounded-3xl">
-                </div>
-
-                <div class="relative z-10 text-center">
-                    <div class="w-16 h-16 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-6">
-                        <svg class="w-8 h-8 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                        </svg>
-                    </div>
-
-                    <h3 class="text-xl font-bold text-white tracking-tight mb-2">{{ __('Confirm Deletion') }}</h3>
-                    <p class="text-sm text-slate-400 mb-8 px-4">
-                        {{ __('Are you sure you want to delete this deposit? This action cannot be undone.') }}</p>
-
-                    <div class="flex gap-3">
-                        <input type="hidden" id="delete-deposit-id">
-                        <button type="button"
-                            class="flex-1 px-4 py-3 rounded-xl border border-white/10 text-white font-medium hover:bg-white/5 transition-all modal-close cursor-pointer">{{ __('Cancel') }}</button>
-                        <button type="button" id="confirm-delete"
-                            class="flex-1 px-4 py-3 rounded-xl bg-red-500 text-white font-bold hover:bg-red-600 shadow-lg shadow-red-500/20 transition-all cursor-pointer">{{ __('Delete Forever') }}</button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
 @endsection
 
 @push('scripts')
@@ -495,19 +429,9 @@
             // Status Update logic
             $(document).on('click', '.btn-edit-status', function() {
                 const id = $(this).data('id');
-                const status = $(this).data('status');
-
                 $('#edit-deposit-id').val(id);
-                $('#edit-status-value').val(status);
-
-                // Set initial label
-                let statusLabel = status;
-                if (status === 'partial_payment') {
-                    statusLabel = '{{ __('Partial Payment') }}';
-                } else {
-                    statusLabel = status.charAt(0).toUpperCase() + status.slice(1);
-                }
-                $('#edit-status-dropdown .selected-label').text(statusLabel);
+                $('#edit-status-value').val('');
+                $('#edit-status-dropdown .selected-label').text(@js(__('Select Status')));
 
                 openModal('edit-modal');
             });
@@ -568,41 +492,6 @@
                 });
             });
 
-            // Delete Logic
-            $(document).on('click', '.btn-delete-deposit', function() {
-                const id = $(this).data('id');
-                $('#delete-deposit-id').val(id);
-                openModal('delete-modal');
-            });
-
-            $('#confirm-delete').on('click', function() {
-                const id = $('#delete-deposit-id').val();
-                const $btn = $(this);
-                const originalText = $btn.text();
-
-                $btn.text('{{ __('Deleting...') }}').prop('disabled', true);
-
-                $.ajax({
-                    url: `{{ url('admin/deposits/delete') }}/${id}`,
-                    type: 'POST',
-                    data: {
-                        _token: '{{ csrf_token() }}'
-                    },
-                    success: function(res) {
-                        if (res.success) {
-                            window.location.href = "{{ route('admin.deposits.index') }}";
-                        } else {
-                            toastNotification(res.message || 'An error occurred', 'error');
-                            $btn.text(originalText).prop('disabled', false);
-                        }
-                    },
-                    error: function(err) {
-                        let error = err.responseJSON?.message || 'An error occurred';
-                        toastNotification(error, 'error');
-                        $btn.text(originalText).prop('disabled', false);
-                    }
-                });
-            });
         });
     </script>
 @endpush
