@@ -19,7 +19,7 @@ jobs:
   deploy:
     name: Build and upload to staging.daxiapro.com
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
 
     steps:
       - name: Require explicit staging confirmation
@@ -133,13 +133,13 @@ jobs:
           set ftp:ssl-protect-data yes
           set ssl:verify-certificate yes
           set ftp:passive-mode yes
-          set net:timeout 30
-          set net:max-retries 2
+          set net:timeout 60
+          set net:max-retries 3
           open ftp://$STAGING_FTP_HOST:$STAGING_FTP_PORT
           user "$STAGING_FTP_USERNAME" "$STAGING_FTP_PASSWORD"
           cd /
           mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
-          mirror --reverse --overwrite --no-perms --parallel=2 --verbose "$DEPLOY_DIR" /
+          mirror --reverse --continue --no-perms --parallel=4 --verbose "$DEPLOY_DIR" /
           cls -l public/index.php
           cls -l vendor/autoload.php
           cls -l public/build/manifest.json
