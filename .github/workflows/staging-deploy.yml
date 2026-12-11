@@ -1,0 +1,153 @@
+name: Deploy DaxiaPro to Staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type DEPLOY-STAGING to deploy the latest development branch"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daxiapro-staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and upload to staging.daxiapro.com
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Require explicit staging confirmation
+        env:
+          CONFIRMATION: \${{ inputs.confirmation }}
+        run: |
+          if [ "$CONFIRMATION" != "DEPLOY-STAGING" ]; then
+            echo "::error::Confirmation must be exactly DEPLOY-STAGING."
+            exit 1
+          fi
+
+      - name: Checkout approved development branch
+        uses: actions/checkout@v6
+        with:
+          ref: feat/deposit-dxp-development
+          persist-credentials: false
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: bcmath, ctype, curl, dom, fileinfo, gd, intl, mbstring, openssl, pdo_mysql, tokenizer, xml, zip
+          coverage: none
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install production Composer dependencies
+        run: |
+          composer install \
+            --no-dev \
+            --prefer-dist \
+            --no-interaction \
+            --optimize-autoloader \
+            --no-scripts
+          composer check-platform-reqs --no-dev
+
+      - name: Generate Laravel package manifests
+        run: |
+          mkdir -p storage/framework/cache/data \
+            storage/framework/sessions \
+            storage/framework/views \
+            storage/logs \
+            bootstrap/cache
+
+          export APP_ENV=production
+          export APP_KEY="base64:$(php -r 'echo base64_encode(random_bytes(32));')"
+          php artisan package:discover --ansi
+
+      - name: Build frontend assets
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          test -s public/build/manifest.json
+
+      - name: Prepare staging-only release bundle
+        run: |
+          DEPLOY_DIR="$RUNNER_TEMP/daxiapro-staging-release"
+          mkdir -p "$DEPLOY_DIR"
+
+          rsync -a \
+            --exclude='.env' \
+            --exclude='.env.*' \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='node_modules/' \
+            --exclude='tests/' \
+            --exclude='docs/' \
+            --exclude='docker/' \
+            --exclude='storage/' \
+            --exclude='public/install/' \
+            --exclude='public/uploads/' \
+            --exclude='database/local/' \
+            --exclude='compose.yaml' \
+            --exclude='Dockerfile' \
+            --exclude='phpunit.xml' \
+            --exclude='package.json' \
+            --exclude='package-lock.json' \
+            --exclude='vite.config.js' \
+            ./ "$DEPLOY_DIR/"
+
+          echo "DEPLOY_DIR=$DEPLOY_DIR" >> "$GITHUB_ENV"
+          test -s "$DEPLOY_DIR/vendor/autoload.php"
+          test -s "$DEPLOY_DIR/public/build/manifest.json"
+          test -s "$DEPLOY_DIR/public/index.php"
+
+      - name: Install lftp
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes lftp
+
+      - name: Upload source to isolated staging account over verified FTPS
+        env:
+          STAGING_FTP_HOST: \${{ secrets.STAGING_FTP_HOST }}
+          STAGING_FTP_PORT: \${{ secrets.STAGING_FTP_PORT }}
+          STAGING_FTP_USERNAME: \${{ secrets.STAGING_FTP_USERNAME }}
+          STAGING_FTP_PASSWORD: \${{ secrets.STAGING_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          test -n "$STAGING_FTP_HOST"
+          test -n "$STAGING_FTP_PORT"
+          test -n "$STAGING_FTP_USERNAME"
+          test -n "$STAGING_FTP_PASSWORD"
+
+          lftp <<LFTP
+          set cmd:fail-exit yes
+          set ftp:ssl-force yes
+          set ftp:ssl-protect-data yes
+          set ssl:verify-certificate yes
+          set ftp:passive-mode yes
+          set net:timeout 30
+          set net:max-retries 2
+          open ftp://$STAGING_FTP_HOST:$STAGING_FTP_PORT
+          user "$STAGING_FTP_USERNAME" "$STAGING_FTP_PASSWORD"
+          cd /
+          mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
+          mirror --reverse --overwrite --no-perms --parallel=2 --verbose "$DEPLOY_DIR" /
+          cls -l public/index.php
+          cls -l vendor/autoload.php
+          cls -l public/build/manifest.json
+          bye
+          LFTP
+
+          echo "Staging source upload completed."
+          echo "No remote files were deleted."
+          echo ".env and storage runtime data were excluded."
+          echo "No database migrations or production paths were touched."
