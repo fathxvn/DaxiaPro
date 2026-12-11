@@ -138,7 +138,22 @@ jobs:
           open ftp://$STAGING_FTP_HOST:$STAGING_FTP_PORT
           user "$STAGING_FTP_USERNAME" "$STAGING_FTP_PASSWORD"
           cd /
+          # Existing runtime directories are normal on reruns; verify them after mkdir.
+          set cmd:fail-exit no
           mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
+          set cmd:fail-exit yes
+          cd storage/app/public
+          cd /
+          cd storage/framework/cache/data
+          cd /
+          cd storage/framework/sessions
+          cd /
+          cd storage/framework/views
+          cd /
+          cd storage/logs
+          cd /
+          cd bootstrap/cache
+          cd /
           mirror --reverse --continue --no-perms --parallel=4 --verbose "$DEPLOY_DIR" /
           cls -l public/index.php
           cls -l vendor/autoload.php
