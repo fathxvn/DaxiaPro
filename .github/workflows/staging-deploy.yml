@@ -103,6 +103,15 @@ jobs:
             --exclude='vite.config.js' \
             ./ "$DEPLOY_DIR/"
 
+          # Recreate only the empty Laravel runtime directory structure in the bundle.
+          # No local storage data or .env files are copied.
+          mkdir -p "$DEPLOY_DIR/storage/app/public" \
+            "$DEPLOY_DIR/storage/framework/cache/data" \
+            "$DEPLOY_DIR/storage/framework/sessions" \
+            "$DEPLOY_DIR/storage/framework/views" \
+            "$DEPLOY_DIR/storage/logs" \
+            "$DEPLOY_DIR/bootstrap/cache"
+
           echo "DEPLOY_DIR=$DEPLOY_DIR" >> "$GITHUB_ENV"
           test -s "$DEPLOY_DIR/vendor/autoload.php"
           test -s "$DEPLOY_DIR/public/build/manifest.json"
@@ -138,22 +147,8 @@ jobs:
           open ftp://$STAGING_FTP_HOST:$STAGING_FTP_PORT
           user "$STAGING_FTP_USERNAME" "$STAGING_FTP_PASSWORD"
           cd /
-          # Existing runtime directories are normal on reruns; verify them after mkdir.
-          set cmd:fail-exit no
-          mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
-          set cmd:fail-exit yes
-          cd storage/app/public
-          cd /
-          cd storage/framework/cache/data
-          cd /
-          cd storage/framework/sessions
-          cd /
-          cd storage/framework/views
-          cd /
-          cd storage/logs
-          cd /
-          cd bootstrap/cache
-          cd /
+          # The release bundle contains empty runtime directories; mirror creates
+          # any missing remote directories without a separate sequence of MKD/CWD.
           mirror --reverse --continue --no-perms --parallel=4 --verbose "$DEPLOY_DIR" /
           cls -l public/index.php
           cls -l vendor/autoload.php
