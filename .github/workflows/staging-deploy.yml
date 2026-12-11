@@ -95,7 +95,6 @@ jobs:
             --exclude='storage/' \
             --exclude='public/install/' \
             --exclude='public/uploads/' \
-            --exclude='database/local/' \
             --exclude='compose.yaml' \
             --exclude='Dockerfile' \
             --exclude='phpunit.xml' \
