@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Require explicit staging confirmation
         env:
-          CONFIRMATION: \${{ inputs.confirmation }}
+          CONFIRMATION: ${{ inputs.confirmation }}
         run: |
           if [ "$CONFIRMATION" != "DEPLOY-STAGING" ]; then
             echo "::error::Confirmation must be exactly DEPLOY-STAGING."
@@ -116,10 +116,10 @@ jobs:
 
       - name: Upload source to isolated staging account over verified FTPS
         env:
-          STAGING_FTP_HOST: \${{ secrets.STAGING_FTP_HOST }}
-          STAGING_FTP_PORT: \${{ secrets.STAGING_FTP_PORT }}
-          STAGING_FTP_USERNAME: \${{ secrets.STAGING_FTP_USERNAME }}
-          STAGING_FTP_PASSWORD: \${{ secrets.STAGING_FTP_PASSWORD }}
+          STAGING_FTP_HOST: ${{ secrets.STAGING_FTP_HOST }}
+          STAGING_FTP_PORT: ${{ secrets.STAGING_FTP_PORT }}
+          STAGING_FTP_USERNAME: ${{ secrets.STAGING_FTP_USERNAME }}
+          STAGING_FTP_PASSWORD: ${{ secrets.STAGING_FTP_PASSWORD }}
         run: |
           set -euo pipefail
 
